@@ -1,0 +1,178 @@
+---
+title: Control Plane Overview
+description: One control plane, multiple interfaces
+---
+
+## What is the Control Plane?
+
+CURD has **one control plane** that serves multiple interfaces. The control plane is the authoritative routing, validation, and execution layer that ensures:
+
+- **Validation and normalization** of all requests
+- **Profile and capability enforcement** from `settings.toml`
+- **Runtime ceiling checks** (lite vs full)
+- **Session management** for mutations
+- **Policy enforcement** for security boundaries
+
+## Core Principle
+
+All interfaces must route through the **same control plane**. This means:
+
+- **CLI** (`curd` commands)
+- **REPL** (interactive shell)
+- **MCP** (Model Context Protocol server)
+- **CURD-CODEX** (agent-facing surface)
+- **WikiCURD** (GPUI management layer)
+- App-specific agent shells
+
+All of these are **adapters** over the same validated operation path.
+
+<Warning>
+  Interfaces must **never**:
+  - Call `curd-core` business logic directly to skip validation
+  - Bypass runtime ceiling checks
+  - Bypass profile/capability checks
+  - Mutate the workspace outside a session
+  - Invent their own permission model
+</Warning>
+
+## Architecture Flow
+
+The intended execution flow is:
+
+```mermaid
+flowchart LR
+    A[Interface Adapter] --> B[Validation & Normalization]
+    B --> C[Canonical Operation Routing]
+    C --> D[curd-core Execution]
+    D --> E[Structured Result]
+    E --> F[Telemetry & History]
+```
+
+### Responsibilities by Layer
+
+<CardGroup cols={2}>
+  <Card title="curd-core" icon="gears">
+    Authoritative business logic and core execution engines:
+    - SearchEngine
+    - ReadEngine
+    - EditEngine
+    - GraphEngine
+    - WorkspaceEngine
+    - PlanRuntime
+  </Card>
+  
+  <Card title="curd" icon="traffic-light">
+    Control plane routing, validation, and transport:
+    - CLI argument parsing
+    - Shared tool routing and validation
+    - MCP server implementation
+    - Interactive REPL
+  </Card>
+</CardGroup>
+
+## Request Context
+
+All requests should carry explicit context:
+
+- `profile` - Which profile from `settings.toml` to use
+- `connection_token` / `session_token` - For authenticated sessions
+- `actor_id` - Optional actor identity tracking
+- `disclosure_level` - For progressive disclosure surfaces
+
+If a profile is omitted, CURD falls back to `profiles.default`.
+
+## Sessions and Mutation
+
+<Note>
+  **Critical Rule**: Mutation-capable flows must respect the session model.
+</Note>
+
+If a tool, plan, or DSL payload contains mutating/runtime steps, clients must:
+
+1. Open a workspace session first: `workspace(action="begin")`
+2. Perform mutations within the shadow workspace
+3. Close the change set: `workspace(action="commit")` or `workspace(action="rollback")`
+
+Current control plane enforcement:
+
+- Direct mutating tools are policy-checked
+- `execute_dsl` and `execute_plan` reject mutating payloads unless a shadow workspace session is active
+- Nested tool calls inside DSL/plan execution are validated against runtime ceiling and profile capability
+
+## Profiles and Ceilings
+
+Two authorization layers govern access:
+
+### 1. Runtime Ceiling
+
+- `full` - All capabilities enabled
+- `lite` - Restricted to core tools (search, read, edit, graph, workspace)
+
+### 2. Agent Profile
+
+Defined in `settings.toml` with:
+- Capability atoms
+- Session requirements
+- Promotion mode
+
+<Warning>
+  An interface must not treat these as advisory.
+  
+  Examples:
+  - A profile can still be clipped by `lite`
+  - `full` does not mean raw shell is automatically allowed
+  - `exec.task` does not imply unrestricted raw command execution
+</Warning>
+
+## Error Handling
+
+Interfaces should treat CURD errors as **structured control signals**.
+
+Important error categories:
+
+- `ceiling_denied` - Operation not allowed by runtime ceiling
+- `profile_denied` - Operation not allowed by active profile
+- `session_required` - Mutation requires active workspace session
+- `policy_denied` - Security policy rejection
+- `validation_failed` - Invalid parameters or state
+
+<Tip>
+  Do not flatten errors into generic text. Preserve structured fields so agents/UI can adapt correctly.
+</Tip>
+
+## Integration Pattern
+
+Recommended flow for app agents:
+
+1. **Read** `tools/list` to understand available operations
+2. **Select** the intended profile
+3. **Open** a connection/session if acting as an agent
+4. **Begin** a workspace session before any mutating or runtime plan flow
+5. **Use** routed operations only
+6. **Persist** CURD's structured outputs in the app's state model
+7. **Render** approval, session, and profile boundaries explicitly in UI
+
+## What Agents Must Never Do
+
+<Warning>
+  - Call `curd-core` directly to perform business logic
+  - Run plan payloads to bypass normal tool restrictions
+  - Assume GPUI/CODEX are privileged surfaces
+  - Write directly into workspace files outside CURD's session flow
+  - Convert structured policy errors into silent retries without changing scope
+</Warning>
+
+## Summary
+
+CURD-CODEX, CURD-GPUI, and WikiCURD are not separate execution authorities. They are **interface adapters** over the same control plane.
+
+The control plane is responsible for:
+
+- Validation and normalization
+- Profile gating
+- Runtime ceiling enforcement
+- Session enforcement
+- Policy decisions
+- Routing into `curd-core`
+
+If your interface follows this contract, it stays aligned with CURD's safety and determinism model.

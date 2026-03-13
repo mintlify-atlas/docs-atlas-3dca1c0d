@@ -1,0 +1,164 @@
+---
+title: Supervised Refactor
+description: Human-supervised agent workflow with graph awareness and verification
+---
+
+The supervised refactor workflow demonstrates how to perform graph-aware refactoring with an agent, verify impact, and run project builds before committing changes.
+
+## Overview
+
+This workflow is ideal for:
+
+- Renaming functions or variables across a codebase
+- Refactoring with full dependency graph awareness
+- Supervised agent operations with human approval gates
+- Verifying changes before promotion to live workspace
+
+## Workflow
+
+<Steps>
+  <Step title="Start a session">
+    Begin a new workspace session:
+    
+    ```bash
+    curd session begin --root .
+    ```
+    
+    All refactoring operations will be isolated in the shadow workspace.
+  </Step>
+
+  <Step title="Map the blast radius">
+    Before making changes, understand the full impact:
+    
+    ```bash
+    curd search "validate" --root .
+    curd graph "src/auth.rs::validate" --depth 3 --root .
+    curd read "src/auth.rs::validate" --root .
+    ```
+    
+    This gives you:
+    - All occurrences of the target symbol
+    - Dependency graph showing callers and callees (3 levels deep)
+    - Current implementation details
+    
+    Understanding the blast radius is critical for safe refactoring.
+  </Step>
+
+  <Step title="Apply the refactor">
+    Execute the refactoring operation:
+    
+    ```bash
+    curd refactor --root . rename "src/auth.rs::validate" validate_token
+    ```
+    
+    CURD will:
+    - Rename the function definition
+    - Update all call sites across the codebase
+    - Preserve semantic structure
+    - Stage changes in shadow workspace
+  </Step>
+
+  <Step title="Run semantic verification and build">
+    Verify the refactoring didn't break anything:
+    
+    ```bash
+    curd test all --root .
+    curd build test . --execute
+    ```
+    
+    The `test` command runs semantic integrity audits, while `build test` executes your project's build and test suite.
+  </Step>
+
+  <Step title="Inspect and commit">
+    Review the full session log and commit if acceptable:
+    
+    ```bash
+    curd session log --root .
+    curd session review --root .
+    curd session commit --root .
+    ```
+    
+    The session log provides a complete audit trail of all operations performed.
+  </Step>
+</Steps>
+
+## Recommended Profile Configuration
+
+For supervised agent refactoring, configure a profile in `settings.toml` with these capabilities:
+
+```toml
+[profiles.supervised_agent]
+allowed_tools = [
+  "search",
+  "graph", 
+  "read",
+  "edit",
+  "refactor",
+  "test",
+  "build"
+]
+
+allow_mutations = true
+require_session = true  # Must use shadow workspace
+allow_exec = ["cargo", "npm"]  # Approved build tools
+```
+
+Key principles:
+
+<AccordionGroup>
+  <Accordion title="Exploration capabilities">
+    - `search`: Find symbols across the codebase
+    - `graph`: Traverse dependency relationships
+    - `read`: Access file and symbol contents
+  </Accordion>
+
+  <Accordion title="Mutation capabilities">
+    - `edit`: Make targeted code changes
+    - `refactor`: Perform structural transformations
+    - Changes only allowed inside active sessions
+  </Accordion>
+
+  <Accordion title="Verification capabilities">
+    - `test`: Run semantic integrity audits
+    - `build`: Execute approved build/test commands
+    - Sandboxed execution with policy enforcement
+  </Accordion>
+
+  <Accordion title="Human approval gates">
+    - Agent can prepare changes but cannot auto-commit
+    - Human reviews session log and semantic diffs
+    - Final promotion/commit requires human decision
+  </Accordion>
+</AccordionGroup>
+
+## Safety Guarantees
+
+<CardGroup cols={2}>
+  <Card title="Session Isolation" icon="shield">
+    All agent operations happen in shadow workspace. Your live files remain untouched until you commit.
+  </Card>
+  
+  <Card title="Graph Awareness" icon="diagram-project">
+    Refactoring operations understand your codebase structure and update all dependent locations.
+  </Card>
+  
+  <Card title="Semantic Verification" icon="check">
+    Built-in testing validates that changes maintain codebase integrity and architectural rules.
+  </Card>
+  
+  <Card title="Audit Trail" icon="list">
+    Complete session logs provide full transparency into what the agent did and why.
+  </Card>
+</CardGroup>
+
+## Related Workflows
+
+<CardGroup cols={2}>
+  <Card title="Session Review Loop" icon="rotate" href="/examples/session-review-loop">
+    Basic safe mutation workflow for manual or agent operations
+  </Card>
+  
+  <Card title="Parallel Variants" icon="code-branch" href="/examples/parallel-variants">
+    Compare multiple refactoring approaches before committing
+  </Card>
+</CardGroup>

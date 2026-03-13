@@ -1,0 +1,266 @@
+---
+title: curd search
+description: Semantic search across the indexed symbol graph
+---
+
+Perform semantic search across indexed symbols using BM25 ranking and fuzzy matching.
+
+## Usage
+
+```bash
+curd search <query> [options]
+```
+
+Aliases: `curd sch`, `curd s`
+
+## Description
+
+The `search` command provides intelligent symbol search:
+
+- **BM25 ranking** - Relevance-based scoring
+- **Fuzzy matching** - Typo-tolerant queries
+- **Kind filtering** - Narrow results by symbol type
+- **Semantic indexing** - Searches function names, classes, modules, and more
+- **Fast lookup** - Indexed search across large codebases
+
+Search works on the pre-built symbol index. Run [`curd doctor`](/cli/doctor) to build or update the index.
+
+## Arguments
+
+<ParamField path="query" type="string" required>
+  The search query string (function name, class, module, etc.)
+</ParamField>
+
+## Options
+
+<ParamField path="--kind" type="string">
+  Filter results by symbol kind: `function`, `class`, `method`, `struct`, `enum`, `module`, etc.
+</ParamField>
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## Examples
+
+### Basic Search
+
+```bash
+curd search validate
+```
+
+Output:
+```
+Results for "validate":
+
+1. validate_token (function)
+   src/auth.rs:42
+   Score: 0.98
+
+2. validate_request (function)
+   src/middleware.rs:15
+   Score: 0.87
+
+3. Validator (struct)
+   src/validation.rs:8
+   Score: 0.76
+```
+
+### Filter by Kind
+
+```bash
+curd search handler --kind function
+```
+
+Only returns function symbols matching "handler".
+
+```bash
+curd search User --kind class
+```
+
+Only returns class/struct symbols matching "User".
+
+### Fuzzy Matching
+
+```bash
+curd search valdiate  # typo: should be "validate"
+```
+
+Still finds `validate_token`, `validate_request`, etc. due to fuzzy matching.
+
+### Complex Queries
+
+```bash
+curd search "http server"
+```
+
+Finds symbols related to HTTP and server functionality.
+
+### Search Specific Workspace
+
+```bash
+curd search connect --root ~/projects/my-app
+```
+
+## Symbol Kinds
+
+Common symbol kinds you can filter by:
+
+| Kind | Description |
+|------|-------------|
+| `function` | Functions and procedures |
+| `method` | Class methods |
+| `class` | Classes and types |
+| `struct` | Struct definitions |
+| `enum` | Enum types |
+| `interface` | Interfaces |
+| `module` | Modules and namespaces |
+| `variable` | Variables and constants |
+| `field` | Struct/class fields |
+| `trait` | Traits (Rust) |
+| `impl` | Implementations |
+
+## Search Scoring
+
+Results are ranked using BM25 algorithm considering:
+
+1. **Term frequency** - How often query terms appear in symbol name
+2. **Document frequency** - Rarity of terms across all symbols
+3. **Symbol length** - Shorter symbols with matches rank higher
+4. **Fuzzy distance** - Edit distance for typo tolerance
+
+## Integration with Other Commands
+
+### Search and Read
+
+```bash
+curd search validate_token
+# Note the URI from results: src/auth.rs::validate_token
+curd read "src/auth.rs::validate_token"
+```
+
+### Search and Graph
+
+```bash
+curd search handle_request
+curd graph "src/handlers.rs::handle_request" --depth 2
+```
+
+### Search and Edit
+
+```bash
+curd search parse_config
+curd edit "src/config.rs::parse_config" \
+  --action upsert \
+  --code 'pub fn parse_config() { /* new impl */ }'
+```
+
+## Output Format
+
+Search results include:
+
+- **Symbol name** - The matched symbol
+- **Kind** - Symbol type (function, class, etc.)
+- **Location** - File path and line number
+- **Score** - Relevance score (0.0 - 1.0)
+- **Context** (optional) - Surrounding code snippet
+
+## Performance
+
+Search performance scales with index quality:
+
+- **Small projects** (&lt;100 files): &lt;10ms
+- **Medium projects** (100-1000 files): &lt;50ms
+- **Large projects** (1000+ files): &lt;200ms
+
+To optimize:
+
+1. Run `curd doctor` to rebuild index
+2. Use `--kind` filter to narrow results
+3. Keep queries specific
+
+## MCP/API Usage
+
+```json
+{
+  "tool": "search",
+  "args": {
+    "query": "validate",
+    "kind": "function"
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "results": [
+    {
+      "symbol": "validate_token",
+      "kind": "function",
+      "file": "src/auth.rs",
+      "line": 42,
+      "uri": "src/auth.rs::validate_token",
+      "score": 0.98
+    }
+  ]
+}
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Search completed successfully |
+| 1 | Search failed (no index, invalid query, etc.) |
+
+## Related Commands
+
+- [`curd doctor`](/cli/doctor) - Build or update the symbol index
+- [`curd read`](/cli/read) - Read symbol source code
+- [`curd graph`](/cli/graph) - Explore symbol dependencies
+- [`curd test`](/cli/test) - Validate index integrity
+
+## Troubleshooting
+
+### No Results Found
+
+Possible causes:
+
+1. **Index not built** - Run `curd doctor` first
+2. **Typo in query** - Try fuzzy matching or broader query
+3. **Symbol not indexed** - Check coverage with `curd doctor --report-out report.json`
+4. **Wrong kind filter** - Remove `--kind` or try different kind
+
+### Unexpected Results
+
+Refine your search:
+
+```bash
+# Too broad
+curd search get
+
+# More specific
+curd search get_user --kind function
+```
+
+### Index Out of Date
+
+Rebuild the index:
+
+```bash
+curd doctor --index-mode full
+curd search <query>
+```
+
+### Search Too Slow
+
+Optimize index:
+
+```bash
+curd doctor --index-execution multiprocess
+```
+
+Or use more specific queries and kind filters.

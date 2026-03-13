@@ -1,0 +1,425 @@
+---
+title: curd plan
+description: Manage, inspect, and execute saved plan artifacts
+---
+
+Manage compiled plan artifacts - the governed execution objects created from `.curd` scripts.
+
+## Usage
+
+```bash
+curd plan <subcommand> [options]
+```
+
+Aliases: `curd pln`, `curd p`
+
+## Description
+
+The `plan` command manages compiled plan artifacts:
+
+- **List** - Show all saved plans
+- **Read** - View plan details and execution tree
+- **Edit** - Modify plan parameters (profile, limits, retries)
+- **Impl** - Execute a saved plan
+
+Plans are execution-ready artifacts with bound arguments, safeguards, and metadata. They provide governance and repeatability beyond raw `.curd` scripts.
+
+## Subcommands
+
+### List Plans
+
+```bash
+curd plan list
+```
+
+Shows all saved plans in `.curd/plans/`.
+
+### Read Plan
+
+```bash
+curd plan read <id>
+```
+
+Displays plan details and execution tree.
+
+<ParamField path="id" type="string" required>
+  UUID of the plan
+</ParamField>
+
+### Edit Plan
+
+```bash
+curd plan edit <id>
+```
+
+Interactively edit plan parameters.
+
+<ParamField path="id" type="string" required>
+  UUID of the plan
+</ParamField>
+
+### Execute Plan
+
+```bash
+curd plan impl <id> --session <session-id> [--dry-run]
+```
+
+Execute a saved plan.
+
+<ParamField path="id" type="string" required>
+  UUID of the plan
+</ParamField>
+
+<ParamField path="--session" type="string" required>
+  UUID of the active session this plan belongs to
+</ParamField>
+
+<ParamField path="--dry-run" type="flag">
+  Perform validation/simulation instead of executing
+</ParamField>
+
+## Global Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+## Examples
+
+### List All Plans
+
+```bash
+curd plan list
+```
+
+Output:
+```
+Saved Plans:
+
+1. 7f3a9b2c-1234-5678-90ab-cdef12345678
+   Source: scripts/migration.curd
+   Profile: supervised
+   Nodes: 12
+   Created: 2024-03-13 14:30
+
+2. a1b2c3d4-5678-90ab-cdef-123456789012
+   Source: scripts/refactor_auth.curd
+   Profile: autonomous
+   Nodes: 5
+   Created: 2024-03-12 10:15
+```
+
+### Read a Plan
+
+```bash
+curd plan read 7f3a9b2c-1234-5678-90ab-cdef12345678
+```
+
+Output:
+```
+Plan: 7f3a9b2c-1234-5678-90ab-cdef12345678
+
+Metadata:
+  Source: scripts/migration.curd
+  Profile: supervised
+  Runtime Ceiling: full
+  Created: 2024-03-13 14:30:00
+
+Explainability:
+  Migrate user authentication to new token format
+  Why: Old tokens lack expiration validation
+  Risk: Auth and session modules are tightly coupled
+
+Bound Arguments:
+  target_module: "src/auth.rs"
+  strict_validation: true
+
+Safeguards:
+  - Open workspace session before execution
+  - Run semantic integrity tests after commit
+  - Review callers graph for auth changes
+
+Execution Tree:
+  1. edit src/auth.rs::validate_token (upsert)
+  2. edit src/auth.rs::TokenValidator::new (upsert)
+  3. atomic {
+       4. edit src/session.rs::Session::validate (upsert)
+       5. test scope="edges" strict=true
+     }
+  6. test scope="architecture"
+```
+
+### Edit a Plan
+
+```bash
+curd plan edit 7f3a9b2c-1234-5678-90ab-cdef12345678
+```
+
+Interactive prompts:
+```
+Editing plan: 7f3a9b2c-1234-5678-90ab-cdef12345678
+
+Current profile: supervised
+New profile (or press Enter to keep): autonomous
+
+Current default output_limit: 10000
+New default output_limit: 50000
+
+Edit per-node output limits? (y/n): n
+
+Current default retry_limit: 3
+New default retry_limit: 5
+
+Saved changes to plan artifact
+```
+
+### Execute a Plan
+
+```bash
+# Get session ID from workspace begin
+curd workspace begin
+# Output: Session ID: abc123-...
+
+# Execute plan
+curd plan impl 7f3a9b2c-1234-5678-90ab-cdef12345678 \
+  --session abc123-...
+
+# Commit changes
+curd workspace commit
+```
+
+Output:
+```
+Executing plan: 7f3a9b2c-1234-5678-90ab-cdef12345678
+
+Step 1/6: edit src/auth.rs::validate_token ✓
+Step 2/6: edit src/auth.rs::TokenValidator::new ✓
+Step 3/6: atomic block begin
+  Step 4/6: edit src/session.rs::Session::validate ✓
+  Step 5/6: test scope="edges" ✓
+Step 3/6: atomic block end ✓
+Step 6/6: test scope="architecture" ✓
+
+Plan execution: SUCCESS
+```
+
+### Dry Run
+
+```bash
+curd plan impl 7f3a9b2c-... \
+  --session abc123-... \
+  --dry-run
+```
+
+Validates plan without executing:
+```
+Dry run: 7f3a9b2c-1234-5678-90ab-cdef12345678
+
+✓ All nodes validated
+✓ All targets resolved
+✓ No conflicts detected
+✓ Session active and valid
+
+Dry run: SUCCESS (no mutations performed)
+```
+
+## Plan Artifacts
+
+Plans are stored as JSON in `.curd/plans/`:
+
+```json
+{
+  "plan": {
+    "id": "7f3a9b2c-1234-5678-90ab-cdef12345678",
+    "nodes": [
+      {
+        "op": {
+          "McpCall": {
+            "tool": "edit",
+            "args": {
+              "uri": "src/auth.rs::validate_token",
+              "action": "upsert",
+              "code": "..."
+            }
+          }
+        },
+        "output_limit": 10000,
+        "retry_limit": 3
+      }
+    ]
+  },
+  "metadata": {
+    "profile": "supervised"
+  },
+  "source_path": "scripts/migration.curd",
+  "source_hash": "abc123...",
+  "arg_bindings": {
+    "target_module": "src/auth.rs"
+  },
+  "explainability": {
+    "explain": ["Migrate to new token format"],
+    "why": ["Old tokens lack expiration"],
+    "risk": ["Tight coupling in auth module"]
+  },
+  "safeguards": [
+    "Open workspace session before execution"
+  ],
+  "runtime_ceiling": "full"
+}
+```
+
+## Workflow: Script to Plan to Execution
+
+### 1. Author Script
+
+```bash
+vim scripts/migration.curd
+```
+
+### 2. Check Script
+
+```bash
+curd run check scripts/migration.curd
+```
+
+### 3. Compile to Plan
+
+```bash
+curd run compile scripts/migration.curd
+# Output: Plan ID: 7f3a9b2c-...
+```
+
+### 4. Review Plan
+
+```bash
+curd plan read 7f3a9b2c-...
+```
+
+### 5. Edit Plan (Optional)
+
+```bash
+curd plan edit 7f3a9b2c-...
+# Adjust profile, limits, etc.
+```
+
+### 6. Execute Plan
+
+```bash
+curd workspace begin
+# Session ID: abc123-...
+
+curd plan impl 7f3a9b2c-... --session abc123-...
+
+curd workspace commit
+```
+
+## Why Use Plans?
+
+Plans provide governance features beyond raw scripts:
+
+### Bound Arguments
+- Scripts are parameterized templates
+- Plans have concrete values
+- One script → many plans with different arguments
+
+### Safeguards
+- Explicit session requirements
+- Suggested review steps
+- Policy compliance checks
+
+### Explainability
+- Structured metadata (why, risk, review notes)
+- Preserved from script comments
+- Auditable execution records
+
+### Execution Controls
+- Per-node output limits
+- Retry policies
+- Timeout controls
+- Profile selection
+
+### Repeatability
+- Immutable execution artifacts
+- Source hash verification
+- Deterministic results
+
+## MCP/API Usage
+
+### List Plans
+
+```json
+{
+  "tool": "plan",
+  "args": {
+    "command": "list"
+  }
+}
+```
+
+### Read Plan
+
+```json
+{
+  "tool": "plan",
+  "args": {
+    "command": "read",
+    "id": "7f3a9b2c-..."
+  }
+}
+```
+
+### Execute Plan
+
+```json
+{
+  "tool": "execute_plan",
+  "args": {
+    "plan_id": "7f3a9b2c-...",
+    "session_token": "abc123-..."
+  }
+}
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Plan operation successful |
+| 1 | Plan operation failed |
+
+## Related Commands
+
+- [`curd run`](/cli/run) - Compile scripts into plans
+- [`curd workspace`](/cli/workspace) - Manage sessions for execution
+- [`curd test`](/cli/test) - Validate plan results
+
+## Troubleshooting
+
+### Plan Not Found
+
+```bash
+curd plan list
+# Verify plan ID exists
+```
+
+### Invalid Session
+
+```
+Error: Invalid or expired session token
+```
+
+Begin new session:
+
+```bash
+curd workspace begin
+```
+
+### Execution Failed
+
+```bash
+# Use dry-run to validate first
+curd plan impl <id> --session <session> --dry-run
+
+# Check logs
+curd session log
+```

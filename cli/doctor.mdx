@@ -1,0 +1,395 @@
+---
+title: curd doctor
+description: Run self-diagnostics for indexing, performance, and integrity
+---
+
+Run built-in diagnostics to verify indexing quality, performance, and semantic integrity.
+
+## Usage
+
+```bash
+curd doctor [root] [options]
+```
+
+Aliases: `curd dct`, `curd index`, `curd idx`
+
+## Description
+
+The `doctor` command performs comprehensive workspace diagnostics:
+
+1. **Builds or rebuilds the symbol index** - Parses source files and extracts symbols
+2. **Measures indexing performance** - Tracks parse time, file counts, and coverage
+3. **Validates semantic integrity** - Checks for parse failures, dead zones, and broken links
+4. **Generates diagnostic reports** - Optionally outputs JSON reports for CI integration
+5. **Enforces quality thresholds** - Fails with non-zero exit if thresholds are exceeded
+
+This is the primary tool for ensuring CURD's code intelligence is accurate and performant.
+
+## Arguments
+
+<ParamField path="root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## Options
+
+### Strictness and Profiles
+
+<ParamField path="--strict" type="flag">
+  Fail with non-zero status when warnings or findings are present
+</ParamField>
+
+<ParamField path="--profile" type="string">
+  Threshold profile to apply: `ci_fast` or `ci_strict`. Overrides config settings.
+</ParamField>
+
+### Threshold Options
+
+<ParamField path="--max-total-ms" type="u64">
+  Fail when total index time (ms) exceeds this value
+</ParamField>
+
+<ParamField path="--max-parse-fail" type="usize">
+  Fail when parse failure count exceeds this value
+</ParamField>
+
+<ParamField path="--max-no-symbols-ratio" type="f64">
+  Fail when (files with no symbols / total files) exceeds this ratio (0.0-1.0)
+</ParamField>
+
+<ParamField path="--max-skipped-large-ratio" type="f64">
+  Fail when (skipped large files / total files) exceeds this ratio (0.0-1.0)
+</ParamField>
+
+<ParamField path="--min-coverage-ratio" type="f64">
+  Fail when coverage ratio is below this value (0.0-1.0)
+</ParamField>
+
+<ParamField path="--require-coverage-state" type="string">
+  Fail when coverage state doesn't match exactly (e.g., `full`)
+</ParamField>
+
+<ParamField path="--min-symbol-count" type="usize">
+  Fail when total symbols indexed is below this count
+</ParamField>
+
+<ParamField path="--min-symbols-per-k-files" type="f64">
+  Fail when symbol density (symbols per 1000 files) is below this value
+</ParamField>
+
+<ParamField path="--min-overlap-with-full" type="f64">
+  Fail when overlap with full index is below this value (used with --compare-with-full)
+</ParamField>
+
+### Index Configuration
+
+<ParamField path="--index-mode" type="string">
+  Index mode for this run: `lazy` or `full`
+</ParamField>
+
+<ParamField path="--index-scope" type="string">
+  Index scope: `auto` or `forced`
+</ParamField>
+
+<ParamField path="--index-max-file-size" type="u64">
+  Max file size in bytes to index
+</ParamField>
+
+<ParamField path="--index-large-file-policy" type="string">
+  Large file policy: `skip`, `skeleton`, or `full`
+</ParamField>
+
+<ParamField path="--index-execution" type="string">
+  Execution model: `multithreaded`, `multiprocess`, or `singlethreaded`
+</ParamField>
+
+<ParamField path="--index-chunk-size" type="usize">
+  Chunk size for multiprocess mode
+</ParamField>
+
+### Advanced Options
+
+<ParamField path="--parity-rerun" type="flag">
+  Re-run indexing twice and ensure symbol counts and hashes match exactly (determinism check)
+</ParamField>
+
+<ParamField path="--compare-with-full" type="flag">
+  Compare current index against a `full` mode run to measure coverage overlap
+</ParamField>
+
+<ParamField path="--profile-index" type="flag">
+  Run indexing multiple times to generate a performance profile
+</ParamField>
+
+<ParamField path="--report-out" type="PathBuf">
+  Write diagnostic report as JSON to this path
+</ParamField>
+
+## Examples
+
+### Basic Indexing
+
+```bash
+curd doctor
+```
+
+Output:
+```
+Indexing workspace...
+Parsed 142 files in 234ms
+Extracted 1,847 symbols
+Coverage: 98.2%
+Parse failures: 0
+Dead zones: 3 files
+
+✓ Index health: OK
+```
+
+### Strict Mode for CI
+
+```bash
+curd doctor --strict --profile ci_strict
+```
+
+Fails with exit code 1 if any warnings or quality issues are found.
+
+### Performance Profiling
+
+```bash
+curd doctor --profile-index --report-out report.json
+```
+
+Runs indexing multiple times and outputs detailed performance data.
+
+### Threshold Enforcement
+
+```bash
+curd doctor \
+  --max-total-ms 5000 \
+  --max-parse-fail 0 \
+  --min-coverage-ratio 0.95
+```
+
+Fails if:
+- Indexing takes longer than 5 seconds
+- Any files fail to parse
+- Coverage is below 95%
+
+### Compare Index Modes
+
+```bash
+curd doctor --index-mode lazy --compare-with-full
+```
+
+Compares `lazy` index against `full` index to measure symbol overlap.
+
+### Determinism Check
+
+```bash
+curd doctor --parity-rerun
+```
+
+Runs indexing twice and verifies identical results (ensures deterministic behavior).
+
+## Report Output
+
+When using `--report-out`, the JSON report includes:
+
+```json
+{
+  "index_stats": {
+    "total_files": 142,
+    "indexed_files": 139,
+    "parse_failures": 0,
+    "total_symbols": 1847,
+    "total_ms": 234,
+    "coverage_ratio": 0.982,
+    "coverage_state": "partial"
+  },
+  "thresholds": {
+    "max_total_ms": {"limit": 5000, "actual": 234, "pass": true},
+    "min_coverage_ratio": {"limit": 0.95, "actual": 0.982, "pass": true}
+  },
+  "findings": [
+    "3 dead zones detected (files with no symbols)"
+  ],
+  "dead_zones": [
+    "tests/fixtures/broken.rs",
+    "examples/placeholder.js"
+  ]
+}
+```
+
+## CI Integration
+
+Use `doctor` in continuous integration to enforce code intelligence quality:
+
+### GitHub Actions
+
+```yaml
+- name: Run CURD Doctor
+  run: |
+    curd doctor \
+      --strict \
+      --profile ci_fast \
+      --max-total-ms 10000 \
+      --min-coverage-ratio 0.90 \
+      --report-out doctor-report.json
+
+- name: Upload Report
+  uses: actions/upload-artifact@v3
+  with:
+    name: curd-doctor-report
+    path: doctor-report.json
+```
+
+### GitLab CI
+
+```yaml
+curd_doctor:
+  script:
+    - curd doctor --strict --profile ci_strict --report-out report.json
+  artifacts:
+    reports:
+      junit: report.json
+    when: always
+```
+
+## Threshold Profiles
+
+### `ci_fast` Profile
+
+Balanced thresholds for fast CI pipelines:
+
+- Max total time: 30 seconds
+- Max parse failures: 5
+- Min coverage: 80%
+- Symbol density: 50 symbols per 1000 files
+
+### `ci_strict` Profile
+
+Strict thresholds for critical builds:
+
+- Max total time: 60 seconds
+- Max parse failures: 0
+- Min coverage: 95%
+- Symbol density: 200 symbols per 1000 files
+- Require full coverage state
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | All diagnostics passed |
+| 1 | Indexing failed or thresholds exceeded |
+
+## Index Modes
+
+### Lazy Mode
+
+```bash
+curd doctor --index-mode lazy
+```
+
+- Indexes recently modified files
+- Skips unchanged files with valid cache
+- Faster for incremental builds
+- May have lower coverage
+
+### Full Mode
+
+```bash
+curd doctor --index-mode full
+```
+
+- Indexes all source files
+- Ignores cache
+- Slower but comprehensive
+- Guarantees complete coverage
+
+## Large File Policies
+
+### Skip
+
+```bash
+curd doctor --index-large-file-policy skip
+```
+
+Skips files exceeding `max_file_size` entirely.
+
+### Skeleton
+
+```bash
+curd doctor --index-large-file-policy skeleton
+```
+
+Indexes only top-level symbols in large files (default).
+
+### Full
+
+```bash
+curd doctor --index-large-file-policy full
+```
+
+Indexes large files completely (may be slow).
+
+## Execution Models
+
+### Multithreaded (Default)
+
+```bash
+curd doctor --index-execution multithreaded
+```
+
+Parses files in parallel threads.
+
+### Multiprocess
+
+```bash
+curd doctor --index-execution multiprocess --index-chunk-size 50
+```
+
+Distributes indexing across worker processes (best for very large codebases).
+
+### Singlethreaded
+
+```bash
+curd doctor --index-execution singlethreaded
+```
+
+Parses files sequentially (useful for debugging).
+
+## Related Commands
+
+- [`curd status`](/cli/workspace) - View current index stats
+- [`curd test`](/cli/test) - Run semantic integrity tests
+- [`curd search`](/cli/search) - Search indexed symbols
+
+## Troubleshooting
+
+### High Parse Failure Rate
+
+Check for:
+- Unsupported languages (install language plugins)
+- Malformed source files
+- Missing Tree-sitter grammars
+
+```bash
+curd doctor --report-out report.json
+cat report.json | jq '.findings'
+```
+
+### Low Coverage
+
+Increase coverage by:
+- Using `--index-mode full`
+- Increasing `--index-max-file-size`
+- Changing `--index-large-file-policy` to `full`
+
+### Slow Indexing
+
+Optimize performance:
+- Use `--index-mode lazy` for incremental builds
+- Use `--index-execution multiprocess`
+- Adjust `--index-chunk-size`
+- Skip test/fixture directories via policy

@@ -1,80 +1,314 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quick Start
+description: Get started with CURD in minutes
 ---
 
-## Get started in three steps
+# Quick Start
 
-Get your documentation site running locally and make your first customization.
+This guide will take you from zero to your first working CURD workflow in minutes.
 
-### Step 1: Set up your local environment
+## Prerequisites
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
+Before starting, make sure you have:
+
+- CURD installed (see [Installation](/installation))
+- A codebase you want to work with
+- Terminal access
+
+## Initialize Your Project
+
+From the root of the project you want CURD to manage:
+
+<Steps>
+  <Step title="Initialize CURD">
+    ```bash
+    curd init
+    ```
     
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
+    This creates the local `.curd/` workspace state and detects:
+    - Source layout
+    - Build adapters
+    - Dependency ecosystem
+    - Plugin-derived language/build metadata (when enabled)
+  </Step>
+  
+  <Step title="Verify setup">
+    ```bash
+    curd doctor .
+    ```
     
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+    This runs diagnostics and ensures CURD can properly analyze your codebase.
+  </Step>
+</Steps>
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+The `curd init` command is safe to run multiple times. It will detect existing configuration and avoid overwriting your settings.
 </Note>
+
+## Your First Read-Only Workflow
+
+Let's explore the codebase without making any changes. This is the safest way to understand how CURD works.
+
+<Steps>
+  <Step title="Search for a symbol">
+    ```bash
+    curd search alpha
+    ```
+    
+    This uses BM25/FTS-backed ranked search to find symbols, functions, or modules matching "alpha".
+  </Step>
+  
+  <Step title="Read the code">
+    ```bash
+    curd read src/lib.rs::alpha
+    ```
+    
+    This performs a symbol-aware read, showing you the exact function or module code.
+  </Step>
+  
+  <Step title="Understand the impact">
+    ```bash
+    curd graph src/lib.rs::alpha --direction both --depth 2
+    ```
+    
+    This shows the dependency graph around the symbol:
+    - What it calls (downstream)
+    - What calls it (upstream)
+    - Impact radius for potential changes
+  </Step>
+</Steps>
+
+<Tip>
+This three-step flow (`search` → `read` → `graph`) is the fundamental pattern for understanding any codebase with CURD.
+</Tip>
+
+## Your First Safe Mutation
+
+Now let's make a change safely using CURD's shadow workspace system.
+
+<Warning>
+CURD requires a workspace session before mutation. This ensures all changes are isolated and can be reviewed before committing.
+</Warning>
+
+<Steps>
+  <Step title="Begin a workspace session">
+    ```bash
+    curd workspace begin
+    ```
+    
+    This creates a physical shadow workspace at `.curd/shadow/root` where all changes are staged.
+  </Step>
+  
+  <Step title="Make an edit">
+    ```bash
+    curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+    ```
+    
+    This performs a symbol-aware edit, replacing the function body while preserving the structure.
+  </Step>
+  
+  <Step title="Review the changes">
+    ```bash
+    curd workspace diff
+    ```
+    
+    This shows exactly what changed, similar to `git diff` but for the shadow workspace.
+  </Step>
+  
+  <Step title="Decide: Commit or Rollback">
+    If you're happy with the changes:
+    
+    ```bash
+    curd workspace commit
+    ```
+    
+    If you want to discard the changes:
+    
+    ```bash
+    curd workspace rollback
+    ```
+  </Step>
+</Steps>
+
+### The Safe Edit Pattern
+
+The complete safe mutation pattern is:
+
+<CodeGroup>
+```bash Keep changes
+curd workspace begin
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+curd workspace diff
+curd workspace commit
+```
+
+```bash Discard changes
+curd workspace begin
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+curd workspace diff
+curd workspace rollback
+```
+</CodeGroup>
+
+## Your First `.curd` Script Workflow
+
+For repeatable workflows, CURD uses `.curd` scripts. This is where the real power comes in.
+
+<Steps>
+  <Step title="Create a .curd script">
+    Create a file called `fix_alpha.curd`:
+    
+    ```curd fix_alpha.curd
+    # explain: tighten alpha implementation safely
+    use session required
+    
+    let patch = """
+    pub fn alpha() {
+        println!("updated");
+    }
+    """
+    
+    atomic {
+      edit uri="src/lib.rs::alpha" action="upsert" code=$patch
+      verify_impact strict=true
+    }
+    ```
+  </Step>
+  
+  <Step title="Check the script">
+    ```bash
+    curd run check fix_alpha.curd
+    ```
+    
+    This validates syntax, checks for errors, and ensures all required capabilities are available.
+  </Step>
+  
+  <Step title="Compile to a plan">
+    ```bash
+    curd run compile fix_alpha.curd
+    ```
+    
+    This creates a compiled plan artifact at `.curd/plans/<plan-id>.json` with bound arguments and execution metadata.
+  </Step>
+  
+  <Step title="Review the plan (optional)">
+    ```bash
+    curd plan edit <plan-id>
+    ```
+    
+    This opens the plan for review or modification before execution.
+  </Step>
+  
+  <Step title="Execute the plan">
+    ```bash
+    curd workspace begin
+    curd run fix_alpha.curd
+    curd workspace commit
+    ```
+    
+    This runs the script in a safe session with full rollback capability.
+  </Step>
+</Steps>
+
+<Note>
+The `.curd` script authoring flow (`check` → `compile` → `plan edit` → `run`) is the governed execution layer. It's optional for local use but critical for team and agent workflows.
+</Note>
+
+## Understanding Modes and Profiles
+
+CURD has two layers that control behavior:
+
+### Runtime Ceiling
+
+- **`full`** - Complete functionality (default for local use)
+- **`lite`** - Restricted mode (for sandboxed or untrusted environments)
+
+Set with the `CURD_MODE` environment variable:
+
+```bash
+CURD_MODE=lite curd search alpha
+```
+
+### Profiles
+
+Profiles are defined in `settings.toml` and provide fine-grained capability control:
+
+- `[profiles.default]` - Standard local development
+- `[profiles.ci_strict]` - Locked-down CI/CD usage
+- `[profiles.agent_supervised]` - Agent workflows with review gates
+
+<Tip>
+`lite` mode is a hard ceiling. Profiles cannot escape it, but they can further restrict capabilities within `full` mode.
+</Tip>
+
+## Two Common Workflows
+
+CURD supports two primary workflows depending on your needs:
+
+### Local Developer Workflow
+
+Use this if you want CURD as a serious coding assistant without ceremony:
+
+```bash
+curd search alpha
+curd read src/lib.rs::alpha
+curd graph src/lib.rs::alpha --direction both --depth 2
+
+curd workspace begin
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+curd workspace diff
+curd workspace commit
+```
+
+### Agent or Team Workflow
+
+Use this if you want a reviewable authoring-to-execution flow:
+
+```bash
+curd run check fix_alpha.curd
+curd run compile fix_alpha.curd
+curd plan edit <plan-id>
+curd workspace begin
+curd run fix_alpha.curd
+curd workspace commit
+```
+
+## What Makes CURD Different
+
+Most coding tools make you choose between:
+
+- **Fast but sloppy** local automation
+- **Governed but heavy** enterprise automation
+
+CURD aims to keep the source layer light while making the execution layer explicit.
+
+That means:
+
+- Local developers get **repeatable safe workflows** instead of prompt-only automation
+- Teams get **sessions, profiles, plans, and reviewable execution boundaries** without inventing a second platform
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Scripts and Plans" icon="file-code" href="/concepts/scripts-and-plans">
+    Learn the `.curd` scripting language and plan compilation
+  </Card>
+  <Card title="Tools and Profiles" icon="wrench" href="/concepts/profiles-and-policies">
+    Understand the tool surface and capability gating
+  </Card>
+  <Card title="Examples" icon="lightbulb" href="/examples/session-review-loop">
+    See real-world workflow examples
+  </Card>
+  <Card title="MCP Integration" icon="plug" href="/control-plane/mcp-server">
+    Use CURD as a Model Context Protocol server
+  </Card>
+</CardGroup>
+
+## Getting Help
+
+If you run into issues:
+
+1. Check `curd doctor .` for diagnostics
+2. Review the [GitHub Issues](https://github.com/aerospeedsta/curd/issues)
+3. Read the full documentation at [curd.aerospeedsta.dev](https://curd.aerospeedsta.dev)
+4. Join the community discussions

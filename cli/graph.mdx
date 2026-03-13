@@ -1,0 +1,344 @@
+---
+title: curd graph
+description: Explore the caller/callee dependency graph of a symbol
+---
+
+Traverse and visualize the dependency graph of symbols, showing caller and callee relationships.
+
+## Usage
+
+```bash
+curd graph <uri> [options]
+```
+
+Alias: `curd g`
+
+## Description
+
+The `graph` command builds and explores symbol dependency graphs:
+
+- **Caller analysis** - What calls this symbol
+- **Callee analysis** - What this symbol calls
+- **Bidirectional traversal** - Follow edges in both directions
+- **Depth control** - Limit graph traversal depth
+- **Architectural insight** - Understand code structure and dependencies
+- **Impact analysis** - See what would be affected by changes
+
+This is essential for understanding code architecture and planning refactorings.
+
+## Arguments
+
+<ParamField path="uri" type="string" required>
+  The symbol URI to map (e.g., `src/main.rs::my_function`)
+</ParamField>
+
+## Options
+
+<ParamField path="--depth" type="usize" default="1">
+  Traversal depth (how many hops from the target symbol)
+</ParamField>
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## Examples
+
+### Basic Dependency Graph
+
+```bash
+curd graph "src/auth.rs::validate_token"
+```
+
+Output:
+```
+src/auth.rs::validate_token (function)
+
+Callers (who calls this):
+  • src/middleware.rs::auth_middleware
+  • src/handlers.rs::login_handler
+  • src/api.rs::protected_route
+
+Callees (what this calls):
+  • src/auth.rs::decode_jwt
+  • src/db.rs::check_revocation
+  • src/logging.rs::log_auth_attempt
+```
+
+### Deep Traversal
+
+```bash
+curd graph "src/main.rs::main" --depth 3
+```
+
+Shows call graph up to 3 levels deep from `main` function.
+
+### Shallow Dependency Check
+
+```bash
+curd graph "src/config.rs::load_config" --depth 1
+```
+
+Only shows immediate callers and callees (1 hop).
+
+### Analyze External Dependencies
+
+```bash
+curd graph "src/lib.rs::public_api" --depth 2
+```
+
+See how public APIs flow through the codebase.
+
+## Graph Traversal
+
+### Depth Levels
+
+| Depth | Description | Use Case |
+|-------|-------------|----------|
+| 0 | Symbol only (no edges) | Symbol metadata |
+| 1 | Direct dependencies | Quick impact check |
+| 2 | Two-hop dependencies | Local refactoring |
+| 3+ | Deep dependencies | Architectural analysis |
+
+### Traversal Direction
+
+Currently, `graph` traverses **bidirectionally** (`both` direction):
+
+- **Inbound edges** - Callers (who depends on this symbol)
+- **Outbound edges** - Callees (what this symbol depends on)
+
+Future versions may support directional filtering (`--direction callers|callees|both`).
+
+## Integration with Other Commands
+
+### Search, Read, and Graph
+
+```bash
+# 1. Find symbol
+curd search "handle_request"
+
+# 2. Read implementation
+curd read "src/api.rs::handle_request"
+
+# 3. See dependencies
+curd graph "src/api.rs::handle_request" --depth 2
+```
+
+### Graph Before Refactoring
+
+```bash
+# Check impact before renaming
+curd graph "src/user.rs::User::get_email"
+
+# See all callers - need to update them too
+curd refactor rename "src/user.rs::User::get_email" email
+```
+
+### Graph After Editing
+
+```bash
+curd workspace begin
+
+# Edit function
+curd edit "src/lib.rs::process" --action upsert --code "..."
+
+# Verify graph integrity
+curd graph "src/lib.rs::process"
+
+curd workspace commit
+```
+
+## Graph Output Format
+
+Output includes:
+
+### Symbol Metadata
+- **Name** - Symbol identifier
+- **Kind** - Function, class, method, etc.
+- **Location** - File and line number
+
+### Caller Information
+- **Caller URIs** - Full symbol references
+- **Call count** - How many times called
+- **Call sites** - Where calls occur
+
+### Callee Information
+- **Callee URIs** - What this symbol calls
+- **Dependency type** - Direct call, import, reference
+- **Edge confidence** - How certain the analysis is
+
+## MCP/API Usage
+
+```json
+{
+  "tool": "graph",
+  "args": {
+    "uri": "src/auth.rs::validate_token",
+    "depth": 2
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "results": [
+    {
+      "function_id": "src/auth.rs::validate_token",
+      "kind": "function",
+      "file": "src/auth.rs",
+      "line": 42,
+      "callers": [
+        "src/middleware.rs::auth_middleware",
+        "src/handlers.rs::login_handler"
+      ],
+      "callees": [
+        "src/auth.rs::decode_jwt",
+        "src/db.rs::check_revocation"
+      ]
+    }
+  ],
+  "edge_summary": {
+    "total_edges": 5,
+    "inbound": 2,
+    "outbound": 3
+  }
+}
+```
+
+## Graph Visualization
+
+Use for visual graph analysis:
+
+```bash
+curd diagram \
+  --uris "src/auth.rs::validate_token" \
+  --depth 2 \
+  --format svg \
+  > graph.svg
+```
+
+Supported formats:
+- `ascii` - Terminal-friendly
+- `svg` - Scalable vector graphics
+- `dot` - GraphViz format
+- `mermaid` - Mermaid diagram syntax
+
+## Use Cases
+
+### Impact Analysis
+
+Before making breaking changes:
+
+```bash
+curd graph "src/api.rs::deprecated_endpoint" --depth 3
+```
+
+See all code that would break.
+
+### Refactoring Planning
+
+Understand what needs updating:
+
+```bash
+curd graph "src/models.rs::OldModel" --depth 2
+```
+
+Identify all usages before migration.
+
+### Code Review
+
+Verify change scope:
+
+```bash
+# PR changes src/auth.rs::validate_token
+curd graph "src/auth.rs::validate_token"
+```
+
+Confirm impact matches expectations.
+
+### Onboarding
+
+Explore codebase architecture:
+
+```bash
+curd graph "src/main.rs::main" --depth 3
+```
+
+See how the application flows.
+
+### Dead Code Detection
+
+```bash
+curd graph "src/utils.rs::unused_helper"
+```
+
+If no callers, function may be dead code.
+
+## Performance
+
+Graph traversal performance:
+
+- **Depth 1**: &lt;50ms (small codebases), &lt;200ms (large)
+- **Depth 2**: &lt;200ms (small), &lt;1s (large)
+- **Depth 3+**: May take several seconds on large codebases
+
+Optimize by:
+1. Limiting depth
+2. Ensuring index is fresh (`curd doctor`)
+3. Using specific symbol URIs
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Graph built successfully |
+| 1 | Graph failed (symbol not found, index error, etc.) |
+
+## Related Commands
+
+- [`curd search`](/cli/search) - Find symbols to graph
+- [`curd read`](/cli/read) - Read symbol source
+- Visual graph diagrams (via graph output)
+- [`curd test`](/cli/test) - Test graph integrity
+
+## Troubleshooting
+
+### Symbol Not Found
+
+Ensure symbol is indexed:
+
+```bash
+curd doctor
+curd search <symbol_name>
+curd graph "<uri_from_search>"
+```
+
+### Incomplete Graph
+
+Rebuild index in full mode:
+
+```bash
+curd doctor --index-mode full
+curd graph "<uri>" --depth 2
+```
+
+### Graph Too Large
+
+Reduce depth:
+
+```bash
+curd graph "<uri>" --depth 1  # Instead of 3
+```
+
+### Missing Dependencies
+
+Check edge connectivity:
+
+```bash
+curd test edges --verbose
+```
+
+See unresolved stub linkages.

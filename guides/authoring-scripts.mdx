@@ -1,0 +1,637 @@
+---
+title: Authoring .curd Scripts
+description: Master .curd script syntax, variables, arguments, multiline strings, and explainability comments
+---
+
+The `.curd` script format is CURD's authoring layer. It's designed to be easy for humans and agents to write, while remaining powerful enough for complex automation workflows.
+
+## Why Scripts Matter
+
+`.curd` scripts solve a critical problem: how do you make automation **readable, repeatable, and reviewable**?
+
+<CardGroup cols={2}>
+  <Card title="For Humans" icon="user">
+    Scripts are more readable than raw JSON and easier to version control than command history.
+  </Card>
+  <Card title="For Agents" icon="robot">
+    Scripts provide a structured format that's easier to generate than command sequences.
+  </Card>
+  <Card title="For Teams" icon="users">
+    Scripts serve as documentation of intent and can be reviewed before execution.
+  </Card>
+  <Card title="For Governance" icon="shield">
+    Scripts compile to plan artifacts that carry safeguards and explainability metadata.
+  </Card>
+</CardGroup>
+
+## Basic Syntax
+
+A minimal `.curd` script:
+
+```curd
+search query="alpha"
+read uri="src/lib.rs::alpha"
+```
+
+Each line is a tool call with named arguments.
+
+## Script Structure
+
+### Profile Declaration
+
+Specify which profile to use:
+
+```curd
+use profile supervised
+```
+
+Profiles control capabilities:
+- `assist`: Read-only operations
+- `supervised`: Read + guided mutations
+- `autonomous`: Full automation (use with caution)
+
+<Tip>
+If no profile is specified, CURD uses `profiles.default` from `settings.toml`.
+</Tip>
+
+### Session Requirement
+
+Declare that the script requires a workspace session:
+
+```curd
+use session required
+```
+
+This ensures the script cannot run without an active session, preventing accidental direct mutations.
+
+<Warning>
+Always use `use session required` for scripts that perform edits, refactors, or file management.
+</Warning>
+
+## Variables
+
+### Simple Variables
+
+Define variables with `let`:
+
+```curd
+let target = "src/lib.rs::alpha"
+let strict_mode = true
+
+search query=$target
+verify_impact strict=$strict_mode
+```
+
+### Multiline Strings
+
+Use triple quotes for code patches:
+
+```curd
+let patch = """
+pub fn validate(token: &str) -> bool {
+    !token.is_empty()
+}
+"""
+
+edit uri="src/auth.rs::validate" action="upsert" code=$patch
+```
+
+<Note>
+Multiline strings preserve indentation and newlines exactly as written. This is crucial for code patches.
+</Note>
+
+### Variable References
+
+Reference variables with `$` prefix:
+
+```curd
+let uri = "src/lib.rs::alpha"
+let code = "pub fn alpha() {}"
+
+edit uri=$uri action="upsert" code=$code
+```
+
+## Arguments
+
+Arguments let one source script emit multiple concrete plan artifacts.
+
+### Declaring Arguments
+
+```curd
+arg target_uri: string
+arg strict: bool = true
+arg depth: number = 2
+```
+
+Syntax:
+- `arg <name>: <type>` - Required argument
+- `arg <name>: <type> = <default>` - Optional argument with default
+
+### Supported Types
+
+- `string`: Text values
+- `bool`: `true` or `false`
+- `number`: Integers or floats
+
+### Using Arguments
+
+```curd
+arg target_uri: string
+arg strict: bool = true
+
+let patch = """
+pub fn alpha() {}
+"""
+
+edit uri=$target_uri action="upsert" code=$patch
+verify_impact strict=$strict
+```
+
+### Binding Arguments at Runtime
+
+```bash
+curd run check fix.curd --target-uri src/lib.rs::alpha
+curd run compile fix.curd --target-uri src/lib.rs::alpha --strict false
+```
+
+<Tip>
+Each bound argument set can produce a different concrete plan artifact. This enables parameterized automation.
+</Tip>
+
+## Explainability Comments
+
+Structured comments are preserved into compiled metadata:
+
+### Comment Types
+
+<CodeGroup>
+
+```curd explain
+# explain: tighten auth validation without changing the public entrypoint
+```
+
+```curd why
+# why: downstream callers depend on the current function name
+```
+
+```curd risk
+# risk: auth and session modules are tightly connected
+```
+
+```curd review
+# review: require security team approval before production
+```
+
+```curd tag
+# tag: auth
+# tag: security-critical
+```
+
+</CodeGroup>
+
+### Complete Example
+
+```curd
+# explain: tighten auth validation without changing the public entrypoint
+# why: downstream callers depend on the current function name
+# risk: auth and session modules are tightly connected
+# review: require security team approval
+# tag: auth
+# tag: security-critical
+
+use session required
+
+let patch = """
+pub fn validate(token: &str) -> bool {
+    !token.is_empty()
+}
+"""
+
+atomic {
+  edit uri="src/auth.rs::validate" action="upsert" code=$patch
+  verify_impact strict=true
+}
+```
+
+<Note>
+Explainability comments become part of the compiled plan artifact, making the automation's intent clear to reviewers.
+</Note>
+
+## Control Flow
+
+### Sequence Blocks
+
+Execute steps in order:
+
+```curd
+sequence main {
+  search query="Auth"
+  read uri="src/auth.rs::validate"
+  graph uri="src/auth.rs::validate" depth=2
+}
+```
+
+Steps run one after another. If one fails, the sequence stops.
+
+### Atomic Blocks
+
+Execute steps as a transaction:
+
+```curd
+atomic apply_fix {
+  edit uri="src/auth.rs::validate" action="upsert" code=$patch
+  verify_impact strict=true
+}
+```
+
+All steps succeed or all fail together. This ensures consistency.
+
+<Warning>
+Atomic blocks require all steps to complete successfully. If any step fails, the entire block is rolled back.
+</Warning>
+
+### Nested Blocks
+
+```curd
+sequence main {
+  search query="Auth"
+  
+  atomic apply_fix {
+    edit uri="src/auth.rs::validate" action="upsert" code=$patch
+    verify_impact strict=true
+  }
+  
+  sequence verification {
+    test uri="tests/auth_tests.rs"
+    build action="test"
+  }
+}
+```
+
+### Abort Statement
+
+Stop execution with a message:
+
+```curd
+let has_tests = false
+
+sequence main {
+  search query="tests"
+  
+  # Conditionally abort
+  abort message="No tests found, cannot proceed safely"
+  
+  # This won't run if abort executes
+  build action="test"
+}
+```
+
+## Complete Examples
+
+### Example 1: Simple Edit with Safety Checks
+
+```curd
+# explain: fix validation logic to reject empty tokens
+# why: current implementation allows empty strings
+# risk: low - pure function with good test coverage
+
+use session required
+
+let patch = """
+fn validate(token: &str) -> bool {
+    !token.is_empty()
+}
+"""
+
+sequence {
+  read uri="src/auth.rs::validate"
+  edit uri="src/auth.rs::validate" action="upsert" code=$patch
+  verify_impact strict=true
+}
+```
+
+### Example 2: Parameterized Refactor
+
+```curd
+# explain: rename function for clarity
+# tag: refactor
+
+arg old_name: string
+arg new_name: string
+arg verify_tests: bool = true
+
+use session required
+use profile supervised
+
+sequence {
+  # Map the blast radius
+  search query=$old_name
+  graph uri=$old_name depth=3
+  
+  # Apply the refactor
+  atomic {
+    refactor action="rename" old=$old_name new=$new_name
+    verify_impact strict=true
+  }
+  
+  # Optional test verification
+  build action="test"
+}
+```
+
+### Example 3: Multi-File Update
+
+```curd
+# explain: update all instances of deprecated API usage
+# why: API v1 will be removed in next major version
+# risk: medium - affects multiple modules
+# review: require architecture team sign-off
+
+use session required
+use profile supervised
+
+let old_pattern = "use_old_api"
+let new_code = """
+use_new_api(config) {
+    // Updated implementation
+}
+"""
+
+sequence {
+  # Find all usage
+  search query=$old_pattern
+  
+  # Update each location
+  atomic {
+    edit uri="src/module_a.rs::use_old_api" action="upsert" code=$new_code
+    edit uri="src/module_b.rs::use_old_api" action="upsert" code=$new_code
+    edit uri="src/module_c.rs::use_old_api" action="upsert" code=$new_code
+    verify_impact strict=true
+  }
+  
+  # Verify the changes
+  build action="check"
+  build action="test"
+}
+```
+
+### Example 4: Conditional Execution
+
+```curd
+# explain: apply performance optimization if safe
+# tag: performance
+
+arg force: bool = false
+
+use session required
+
+let optimized_code = """
+pub fn process(data: &[u8]) -> Result<Vec<u8>> {
+    // SIMD-optimized implementation
+    simd_process(data)
+}
+"""
+
+sequence {
+  # Check current implementation
+  read uri="src/process.rs::process"
+  graph uri="src/process.rs::process" depth=3
+  
+  # Apply optimization in atomic block
+  atomic {
+    edit uri="src/process.rs::process" action="upsert" code=$optimized_code
+    verify_impact strict=true
+  }
+  
+  # Run benchmarks
+  build action="bench"
+}
+```
+
+## Tree-Sitter Grammar
+
+The `.curd` format has a formal Tree-sitter grammar for parsing:
+
+```text
+arg target_uri: string
+let patch = """
+fn validate(token: &str) -> bool {
+  !token.is_empty()
+}
+"""
+
+sequence main {
+  search query="Auth"
+  atomic apply_fix {
+    edit uri=$target_uri action="upsert" code=$patch
+    verify_impact strict=true
+  }
+}
+```
+
+This parses to an AST:
+
+```lisp
+(source_file
+  (arg_decl (identifier) (identifier))
+  (let_decl (identifier) (multiline_string))
+  (sequence_block
+    (identifier)
+    (block
+      (tool_call (identifier) (named_argument ...))
+      (atomic_block
+        (identifier)
+        (block
+          (tool_call ...)
+          (tool_call ...))))))
+```
+
+<Tip>
+The formal grammar ensures scripts are unambiguous and can be reliably parsed by tools, editors, and agents.
+</Tip>
+
+## Script Lifecycle
+
+<Steps>
+
+<Step title="Check">
+
+```bash
+curd run check fix_auth.curd
+```
+
+Compiles the script and reports:
+- Resolved targets
+- Graph-adjacent impact
+- Conflict risk
+- Session requirement
+- Suggested safeguards
+
+This does not mutate.
+
+</Step>
+
+<Step title="Compile">
+
+```bash
+curd run compile fix_auth.curd
+```
+
+Emits a compiled plan artifact under `.curd/plans/`.
+
+The artifact contains:
+- Compiled DSL/plan payload
+- Source hash
+- Source path
+- Bound argument values
+- Explainability metadata
+- Safeguards
+
+</Step>
+
+<Step title="Edit (optional)">
+
+```bash
+curd plan edit <plan-id>
+```
+
+Refine compiled defaults:
+- Profile
+- Output limits
+- Retry limits
+
+</Step>
+
+<Step title="Execute">
+
+```bash
+curd workspace begin
+curd run fix_auth.curd
+curd workspace commit
+```
+
+</Step>
+
+</Steps>
+
+## Best Practices
+
+<AccordionGroup>
+
+<Accordion title="Always include explainability comments">
+Other developers (and future you) need context:
+
+```curd
+# explain: what this script does
+# why: the business/technical reason
+# risk: what could go wrong
+```
+</Accordion>
+
+<Accordion title="Use atomic blocks for related changes">
+If changes must succeed together, wrap them in an atomic block:
+
+```curd
+atomic {
+  edit uri="src/api.rs::handler" action="upsert" code=$new_handler
+  edit uri="src/types.rs::Request" action="upsert" code=$new_type
+  verify_impact strict=true
+}
+```
+</Accordion>
+
+<Accordion title="Declare session requirement explicitly">
+Make safety requirements clear:
+
+```curd
+use session required
+```
+
+This prevents accidental execution outside a session.
+</Accordion>
+
+<Accordion title="Use arguments for reusability">
+Make scripts reusable by parameterizing them:
+
+```curd
+arg target_uri: string
+arg strict: bool = true
+
+edit uri=$target_uri action="upsert" code=$patch
+verify_impact strict=$strict
+```
+</Accordion>
+
+<Accordion title="Tag scripts for discoverability">
+Use tag comments to categorize scripts:
+
+```curd
+# tag: refactor
+# tag: performance
+# tag: security-critical
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Common Patterns
+
+### Read-Understand-Modify
+
+```curd
+sequence {
+  read uri=$target
+  graph uri=$target depth=2
+  edit uri=$target action="upsert" code=$patch
+  verify_impact strict=true
+}
+```
+
+### Safe Refactor
+
+```curd
+sequence {
+  search query=$old_name
+  graph uri=$old_name depth=3
+  atomic {
+    refactor action="rename" old=$old_name new=$new_name
+    verify_impact strict=true
+  }
+  build action="test"
+}
+```
+
+### Conditional Verification
+
+```curd
+arg run_tests: bool = true
+
+sequence {
+  edit uri=$target action="upsert" code=$patch
+  verify_impact strict=true
+  build action="test"
+}
+```
+
+## Limitations
+
+Current intentional limitations:
+
+<Warning>
+- **No parallel blocks**: `parallel` is parsed but rejected at compile/execute time until the runtime has honest parallel lowering
+- **No conditionals**: No `if/else` yet (use multiple scripts or plan editing instead)
+- **No loops**: No `for/while` yet (repeat tool calls explicitly)
+</Warning>
+
+These limitations are intentional for v0.7 to ensure deterministic execution.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Compiled Plans" icon="file-contract" href="/guides/compiled-plans">
+    Learn how scripts compile to governed plan artifacts
+  </Card>
+  <Card title="Safe Mutation" icon="shield" href="/guides/safe-mutation">
+    Master the workspace session system
+  </Card>
+</CardGroup>

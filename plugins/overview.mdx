@@ -1,0 +1,152 @@
+---
+title: Plugin System Overview
+description: Extend CURD with signed language and tool packages
+---
+
+CURD's plugin system allows you to extend the code intelligence engine with two types of signed packages:
+
+- **`.curdl`** - Language ecosystem packages
+- **`.curdt`** - Native tool packages
+
+Both package types are signed JSON archives that are installed through CURD's plugin control-plane tools.
+
+## Why Plugins?
+
+Plugins enable you to:
+
+- Add support for new programming languages
+- Integrate custom Tree-sitter grammars
+- Extend CURD with sandboxed native tools
+- Define language-specific build systems and adapters
+- Add LSP and debug adapter metadata
+
+## Security Model
+
+All plugins are:
+
+- **Signed** - Ed25519 cryptographic signatures verify package integrity
+- **Trusted** - Only packages signed by trusted keys can be installed
+- **Sandboxed** - Tool plugins run in restricted subprocess environments
+- **Verified** - Installation validates extensions, manifests, payloads, and signatures
+
+## Plugin Types
+
+<CardGroup cols={2}>
+  <Card title="Language Packages (.curdl)" icon="code" href="/plugins/language-packages">
+    Extend CURD with new language support, grammars, and build system metadata
+  </Card>
+  <Card title="Native Tool Packages (.curdt)" icon="wrench" href="/plugins/native-tools">
+    Add sandboxed sidecar tools that integrate with CURD's execution model
+  </Card>
+</CardGroup>
+
+## Installation Flow
+
+### 1. Trust a Signing Key
+
+Before installing any plugin, you must trust its signing key:
+
+```bash
+curd plugin-trust add acme \
+  --pubkey-hex "a1b2c3d4..." \
+  --kind language \
+  --kind tool \
+  --label "ACME Corp Plugins"
+```
+
+### 2. Install a Plugin Package
+
+For language packages:
+
+```bash
+curd plugin-language add path/to/custom-lang.curdl
+```
+
+For tool packages:
+
+```bash
+curd plugin-tool add path/to/custom-tool.curdt
+```
+
+### 3. Verify Installation
+
+List installed language packages:
+
+```bash
+curd plugin-language list
+```
+
+List installed tool packages:
+
+```bash
+curd plugin-tool list
+```
+
+## Management Commands
+
+| Command | Purpose |
+|---------|----------|
+| `curd plugin-language` | Manage `.curdl` language packages |
+| `curd plugin-tool` | Manage `.curdt` tool packages |
+| `curd plugin-trust` | Manage trusted signing keys |
+
+## Packaging
+
+Use the `curd-plugin-pack` utility to create signed plugin archives:
+
+```bash
+cargo run -q -p curd-core --bin curd-plugin-pack -- \
+  --manifest manifest.json \
+  --payload-root payload/ \
+  --out demo.curdl \
+  --private-key-file signing.key
+```
+
+Change the output extension to `.curdt` for tool plugins.
+
+## Plugin Directory Structure
+
+Installed plugins are stored under `.curd/plugins/`:
+
+```
+.curd/
+└── plugins/
+    ├── lang/
+    │   ├── <package_id>/
+    │   │   ├── manifest.json
+    │   │   ├── grammar.so
+    │   │   └── queries/
+    │   └── languages.toml  # Auto-generated registry
+    └── tool/
+        └── <package_id>/
+            ├── manifest.json
+            └── bin/
+                └── tool-executable
+```
+
+## MCP/API Integration
+
+Plugin management is exposed through control-plane tools:
+
+```json
+{"tool":"plugin_trust","args":{"action":"add","key_id":"acme","pubkey_hex":"...","allowed_kinds":["language","tool"]}}
+```
+
+```json
+{"tool":"plugin_language","args":{"action":"add","archive_path":"/path/to/demo.curdl"}}
+```
+
+```json
+{"tool":"plugin_tool","args":{"action":"add","archive_path":"/path/to/demo.curdt"}}
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Language Packages" icon="code" href="/plugins/language-packages">
+    Learn how to create and install language ecosystem plugins
+  </Card>
+  <Card title="Native Tools" icon="wrench" href="/plugins/native-tools">
+    Build sandboxed tool extensions for CURD
+  </Card>
+</CardGroup>

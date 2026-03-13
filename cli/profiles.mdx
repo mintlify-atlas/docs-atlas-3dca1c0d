@@ -1,0 +1,564 @@
+---
+title: Profiles & Capabilities
+description: Configure actor profiles and capability-based access control
+---
+
+Profiles define what actors (humans, agents, CI systems) can do within a CURD workspace.
+
+## Overview
+
+CURD uses **capability-based access control**:
+
+1. **Runtime ceiling** - Sets the absolute limit of what's possible (`full` or `lite`)
+2. **Profile** - Defines what a specific actor is allowed to do
+3. **Policy** - Can still deny specific requests even if allowed by profile
+
+This three-layer model enables:
+- **Safe defaults** for human users
+- **Bounded roles** for supervised agents
+- **Flexible governance** for team workflows
+
+## Profile Structure
+
+Profiles are defined in `.curd/settings.toml`:
+
+```toml
+[profiles.<name>]
+role = "..."                    # Human-readable role description
+capabilities = [...]            # List of capability atoms
+session_required_for_change = true/false
+promotion = "forbidden" | "approval_required" | "auto"
+```
+
+## Built-in Profiles
+
+### Default (Human)
+
+For interactive human use:
+
+```toml
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+**Allows:**
+- Search and read code
+- Edit with active session
+- Run build tasks
+- View graphs and dependencies
+
+**Denies:**
+- Arbitrary command execution
+- Autonomous commits
+- Plan promotion without review
+
+### Assist
+
+For read-only assistant agents:
+
+```toml
+[profiles.assist]
+role = "assist_agent"
+capabilities = ["lookup", "read"]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+**Allows:**
+- Search symbols
+- Read files and symbols
+
+**Denies:**
+- All mutations
+- Graph traversal (optional, can add "traverse")
+- Execution
+
+### Supervised
+
+For agents with review requirements:
+
+```toml
+[profiles.supervised]
+role = "supervised_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+    "plan.execute",
+    "review.run",
+]
+session_required_for_change = true
+promotion = "approval_required"
+```
+
+**Allows:**
+- Full code intelligence (search, read, graph)
+- Mutations via session
+- Plan execution
+- Review workflows
+
+**Requires:**
+- Explicit session management
+- Human approval for plan promotion
+
+**Denies:**
+- Arbitrary shell commands
+- Autonomous commits
+
+### Autonomous
+
+For fully autonomous agents (use carefully):
+
+```toml
+[profiles.autonomous]
+role = "autonomous_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.commit",
+    "exec.task",
+    "exec.command",
+    "plan.execute",
+]
+session_required_for_change = false
+promotion = "auto"
+```
+
+**Allows:**
+- All standard operations
+- Autonomous session commit
+- Raw shell command execution
+- Automatic plan promotion
+
+**Use case:**
+- Trusted internal automation
+- CI/CD pipelines
+- Overnight batch jobs
+
+**Risks:**
+- No mandatory review gates
+- Can execute arbitrary commands
+- Auto-commits changes
+
+## Capability Atoms
+
+Capabilities are fine-grained permissions:
+
+### Lookup
+
+<ParamField path="lookup" type="capability">
+  Search symbols, list files, query index
+  
+  **Grants access to:**
+  - `search`
+  - `list_files`
+  - `index_stats`
+</ParamField>
+
+### Traverse
+
+<ParamField path="traverse" type="capability">
+  Explore dependency graphs and relationships
+  
+  **Grants access to:**
+  - `graph`
+  - `diagram`
+  - `dependencies`
+</ParamField>
+
+### Read
+
+<ParamField path="read" type="capability">
+  Read files and symbol source code
+  
+  **Grants access to:**
+  - `read`
+  - `read_file`
+  - `read_symbol`
+</ParamField>
+
+### Change.Apply
+
+<ParamField path="change.apply" type="capability">
+  Apply mutations to code via edit engine
+  
+  **Grants access to:**
+  - `edit`
+  - `mutate`
+  - `manage_file`
+  - `refactor`
+</ParamField>
+
+### Session.Begin
+
+<ParamField path="session.begin" type="capability">
+  Start shadow workspace sessions
+  
+  **Grants access to:**
+  - `workspace begin`
+  - `session begin`
+</ParamField>
+
+### Session.Verify
+
+<ParamField path="session.verify" type="capability">
+  Review and verify session changes
+  
+  **Grants access to:**
+  - `workspace diff`
+  - `workspace status`
+  - `session review`
+</ParamField>
+
+### Session.Commit
+
+<ParamField path="session.commit" type="capability">
+  Commit session changes to workspace
+  
+  **Grants access to:**
+  - `workspace commit`
+  - `session commit`
+</ParamField>
+
+### Exec.Task
+
+<ParamField path="exec.task" type="capability">
+  Execute defined build tasks and adapters
+  
+  **Grants access to:**
+  - `build` (with adapter selection)
+  - Predefined build tasks
+</ParamField>
+
+### Exec.Command
+
+<ParamField path="exec.command" type="capability">
+  Execute arbitrary shell commands (sandboxed)
+  
+  **Grants access to:**
+  - `shell`
+  - Custom commands via `build --command`
+</ParamField>
+
+### Plan.Execute
+
+<ParamField path="plan.execute" type="capability">
+  Execute compiled plan artifacts
+  
+  **Grants access to:**
+  - `execute_plan`
+  - `execute_dsl`
+  - `plan impl`
+</ParamField>
+
+### Plugin.Manage
+
+<ParamField path="plugin.manage" type="capability">
+  Install and remove plugin packages
+  
+  **Grants access to:**
+  - `plugin_language add/remove`
+  - `plugin_tool add/remove`
+</ParamField>
+
+### Plugin.Trust
+
+<ParamField path="plugin.trust" type="capability">
+  Manage trusted signing keys
+  
+  **Grants access to:**
+  - `plugin_trust add/remove/enable/disable`
+</ParamField>
+
+### Review.Run
+
+<ParamField path="review.run" type="capability">
+  Run review workflows and architectural audits
+  
+  **Grants access to:**
+  - `session review`
+  - `test`
+</ParamField>
+
+## Session Requirements
+
+### session_required_for_change
+
+<ParamField path="session_required_for_change" type="bool" default="true">
+  If `true`, all mutation operations require an active workspace session.
+  
+  **Recommended:** `true` for all non-autonomous profiles
+</ParamField>
+
+When `true`:
+
+```bash
+# Required flow
+curd workspace begin
+curd edit "..."
+curd workspace commit
+```
+
+When `false`:
+
+```bash
+# Mutations apply immediately (dangerous)
+curd edit "..."
+```
+
+## Promotion Modes
+
+### promotion
+
+<ParamField path="promotion" type="enum" default="forbidden">
+  Controls plan artifact promotion:
+  
+  - `forbidden` - Cannot promote plans to higher environments
+  - `approval_required` - Can create plans but needs approval to execute
+  - `auto` - Can promote and execute plans automatically
+</ParamField>
+
+## Creating Custom Profiles
+
+### Example: CI Profile
+
+Read-only validation for CI:
+
+```toml
+[profiles.ci]
+role = "ci_validator"
+capabilities = [
+    "lookup",
+    "read",
+    "exec.task",  # For running tests
+]
+session_required_for_change = false  # No mutations
+promotion = "forbidden"
+```
+
+Usage:
+
+```bash
+curd --profile ci doctor --strict
+curd --profile ci test all
+```
+
+### Example: Code Review Agent
+
+For automated code review:
+
+```toml
+[profiles.reviewer]
+role = "code_review_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "review.run",
+]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+### Example: Migration Agent
+
+For large-scale automated refactoring:
+
+```toml
+[profiles.migration]
+role = "migration_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "plan.execute",
+    "review.run",
+]
+session_required_for_change = true
+promotion = "approval_required"
+```
+
+## Profile Selection
+
+### Via CLI
+
+```bash
+curd --profile supervised run script.curd
+```
+
+### Via Script
+
+```curd
+use profile supervised
+
+# script continues...
+```
+
+### Via MCP
+
+```json
+{
+  "tool": "edit",
+  "args": {
+    "uri": "...",
+    "profile": "supervised"
+  }
+}
+```
+
+### Default
+
+If no profile specified, uses `profiles.default`.
+
+## Runtime Ceiling Interaction
+
+The runtime ceiling limits what profiles can do:
+
+### Full Ceiling
+
+```toml
+[runtime]
+ceiling = "full"
+```
+
+All capabilities available (subject to profile).
+
+### Lite Ceiling
+
+```toml
+[runtime]
+ceiling = "lite"
+```
+
+Only these capabilities available:
+- `lookup`
+- `traverse`
+- `read`
+- `change.apply`
+
+Even if a profile requests more, lite ceiling blocks them.
+
+## Tool-to-Capability Mapping
+
+| Tool | Capability |
+|------|------------|
+| `search` | `lookup` |
+| `graph` | `traverse` |
+| `read` | `read` |
+| `edit` | `change.apply` |
+| `workspace begin` | `session.begin` |
+| `workspace commit` | `session.commit` |
+| `build` | `exec.task` or `exec.command` |
+| `shell` | `exec.command` |
+| `plan impl` | `plan.execute` |
+| `plugin_language` | `plugin.manage` |
+| `plugin_trust` | `plugin.trust` |
+| `test` | `review.run` |
+
+## Recommended Profiles by Use Case
+
+### Individual Developer
+
+```toml
+[profiles.default]
+role = "human"
+capabilities = ["lookup", "traverse", "read", "change.apply", "session.begin", "session.verify", "exec.task"]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+### Team Lead / Senior Dev
+
+```toml
+[profiles.lead]
+role = "team_lead"
+capabilities = ["lookup", "traverse", "read", "change.apply", "session.begin", "session.commit", "exec.task", "exec.command", "plan.execute", "plugin.manage"]
+session_required_for_change = false
+promotion = "approval_required"
+```
+
+### CI/CD Pipeline
+
+```toml
+[profiles.ci]
+role = "ci_system"
+capabilities = ["lookup", "read", "exec.task", "review.run"]
+session_required_for_change = false
+promotion = "forbidden"
+```
+
+### Coding Assistant
+
+```toml
+[profiles.assistant]
+role = "coding_assistant"
+capabilities = ["lookup", "traverse", "read", "change.apply", "session.begin", "session.verify", "review.run"]
+session_required_for_change = true
+promotion = "approval_required"
+```
+
+## Related Documentation
+
+- [Runtime Modes](/cli/runtime-modes)
+- [Configuration Settings](/cli/settings)
+- [Profiles and Policies Concepts](/concepts/profiles-and-policies)
+
+## Troubleshooting
+
+### Permission Denied
+
+```
+Error: Permission denied: 'edit' requires capability 'change.apply'
+```
+
+Check profile:
+
+```bash
+curd config show | grep -A10 "[profiles.myprofile]"
+```
+
+Add capability:
+
+```bash
+curd config set profiles.myprofile.capabilities '["lookup","read","change.apply"]'
+```
+
+### Profile Not Found
+
+```
+Error: Profile 'custom' not found
+```
+
+List profiles:
+
+```bash
+curd config show | grep "\[profiles"
+```
+
+Create profile:
+
+```bash
+curd config set profiles.custom.role "custom_agent"
+curd config set profiles.custom.capabilities '["lookup","read"]'
+```

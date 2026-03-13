@@ -1,0 +1,375 @@
+---
+title: Interactive REPL
+description: Real-time exploration and experimentation with CURD
+---
+
+## Overview
+
+The CURD REPL (Read-Eval-Print Loop) provides an interactive shell for semantic exploration, rapid prototyping, and workflow iteration.
+
+<Info>
+  The REPL is a **human-first** interface that routes through the same control plane as CLI and MCP.
+</Info>
+
+## Starting the REPL
+
+```bash
+curd repl
+# or use alias
+curd rpl
+```
+
+You'll see:
+
+```
+=== CURD Interactive REPL ===
+Type 'help' for commands, or 'exit' to quit.
+You can use exact tool schemas, or simple space-separated args.
+Example: search query="Auth" kind="class"
+Example: graph uris=["src/main.rs"] depth=2
+
+curd>
+```
+
+## Architecture
+
+Implemented in `curd/src/repl.rs`, the REPL:
+
+1. **Maintains session state** across commands
+2. **Parses human-friendly syntax** (key=value, arrays, quoted strings)
+3. **Routes through validation** like CLI/MCP
+4. **Supports variable assignment** and interpolation
+5. **Pretty-prints results** for human consumption
+
+```rust
+// From curd/src/repl.rs
+pub async fn run_repl(workspace_root: &Path) -> Result<()> {
+    let ctx = curd_core::EngineContext::new(&workspace_root.to_string_lossy());
+    let mut state = ReplState::new();
+    state.is_human_actor = true;
+    // ...
+}
+```
+
+## Command Syntax
+
+### Simple Syntax
+
+```bash
+curd> search alpha
+curd> read src/lib.rs::alpha
+curd> graph src/lib.rs::alpha depth=2
+```
+
+### Key-Value Syntax
+
+```bash
+curd> search query="Auth" kind="class"
+curd> graph uris=["src/main.rs","src/lib.rs"] depth=2 direction="both"
+```
+
+### Tool Aliases
+
+The REPL supports the same aliases as CLI:
+
+```bash
+curd> s alpha          # search
+curd> red src/lib.rs   # read
+curd> e src/lib.rs::alpha --code "..."  # edit
+curd> g src/lib.rs::alpha  # graph
+```
+
+## Variable Assignment
+
+Store tool results for reuse:
+
+```bash
+curd> let results = search query="Auth"
+Saved to variable $results
+
+curd> print $results
+{
+  "status": "ok",
+  "results": [...]
+}
+```
+
+### Variable Interpolation
+
+Variables can be interpolated in subsequent commands:
+
+```bash
+curd> let symbols = search query="alpha"
+curd> read uris=$symbols
+```
+
+## Session Management
+
+The REPL maintains a persistent session state:
+
+```bash
+curd> workspace begin
+Workspace session started
+
+curd> edit src/lib.rs::alpha --code "pub fn alpha() {}"
+Edit successful
+
+curd> workspace diff
+--- src/lib.rs
++++ src/lib.rs (shadow)
+...
+
+curd> workspace commit
+Changes committed
+```
+
+## Plan Management
+
+Load and edit plans interactively:
+
+```bash
+curd> plan load <uuid>
+Plan <uuid> loaded into REPL.
+
+curd> plan graph
+Dependency Graph for Plan <uuid>:
+  [node-1] search  <-- depends on: 
+  [node-2] read    <-- depends on: node-1
+  [node-3] edit    <-- depends on: node-2
+
+curd> plan edit <node-id> {"McpCall": {"tool": "search", ...}}
+Node <node-id> updated and plan saved.
+
+curd> plan impl --session <session-id>
+Plan execution started...
+```
+
+## Script Execution
+
+Run `.curd` scripts from the REPL:
+
+```bash
+curd> run check fix_alpha.curd
+{ "status": "ok", "conflicts": [] }
+
+curd> run compile fix_alpha.curd
+Compiled to plan: abc-123-def-456
+
+curd> run fix_alpha.curd
+Script execution started...
+```
+
+## Configuration
+
+Inspect and modify configuration:
+
+```bash
+curd> config show
+[index]
+mode = "lazy"
+
+curd> config set index.mode full
+Updated configuration key: index.mode
+```
+
+## Indexing
+
+Trigger manual indexing:
+
+```bash
+curd> index mode="full"
+Starting indexing operation...
+Indexing complete in 245ms.
+Total Symbols Indexed: 4821
+```
+
+## Read-Only Mode
+
+If another CURD session is active, the REPL enters read-only mode:
+
+```
+=== CURD Interactive REPL ===
+[READ-ONLY MODE] Another CURD session is active. Mutations are disabled.
+```
+
+<Warning>
+  Mutation attempts in read-only mode will fail with an error.
+</Warning>
+
+## History
+
+The REPL maintains command history:
+
+- **Up/Down arrows** - Navigate history
+- **Ctrl+R** - Reverse search
+- **History file** - Stored in `.curd/history`
+
+```bash
+# History persists across sessions
+curd repl
+curd> # Use up arrow to see previous commands
+```
+
+## Pretty Printing
+
+### Graph Results
+
+```bash
+curd> graph src/main.rs::main
+
+┌── Symbol Graph Summary
+│  • [function] src/main.rs::main
+│  • [function] src/lib.rs::alpha
+│  • [class] src/models.rs::Config
+└───────────────────────────
+Hint: Use 'diagram uris=[...] format="ascii"' for a visual tree.
+```
+
+### Diagram Results
+
+```bash
+curd> diagram uris=["src/main.rs::main"] format="ascii"
+main
+ ├─ alpha
+ │  └─ helper
+ └─ Config
+    └─ load
+```
+
+## Error Display
+
+Errors are formatted with color and context:
+
+```bash
+curd> edit src/lib.rs::alpha --code "invalid"
+Error:
+{
+  "error": "Session required",
+  "message": "You must begin a workspace session before editing",
+  "action": "workspace begin"
+}
+```
+
+## Workspace Lifecycle
+
+### Detach
+
+```bash
+curd> detach
+Performing soft detach...
+CURD workspace soft-detached. Local `.curd/` data is preserved.
+```
+
+### Delete
+
+```bash
+curd> delete
+WARNING: This will permanently delete your local `.curd/` directory.
+Are you sure? (y/N): y
+Successfully deleted CURD from workspace.
+```
+
+<Warning>
+  The `delete` command exits the REPL after removing `.curd/`.
+</Warning>
+
+## Advanced Features
+
+### Test Execution
+
+```bash
+curd> test all --verbose
+Running semantic integrity tests...
+✓ Nodes: 4821/4821
+✓ Edges: 12043/12043
+✗ Architecture: 3 violations found
+```
+
+### Routing Through Control Plane
+
+All REPL commands use `route_validated_tool_call`:
+
+```rust
+// From curd/src/repl.rs
+let res = route_validated_tool_call(tool, &args_val, &ctx, true).await;
+```
+
+<Note>
+  The REPL respects the same session, profile, and ceiling rules as CLI and MCP.
+</Note>
+
+## Special Commands
+
+| Command | Description |
+|---------|-------------|
+| `help` | Show available commands |
+| `exit` / `quit` | Exit REPL |
+| `let <var> = <tool> ...` | Variable assignment |
+| `print $<var>` | Inspect variable |
+| `detach` | Soft detach CURD |
+| `delete` | Hard delete CURD |
+| `config show` | Show configuration |
+| `config set <key> <val>` | Update config |
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+C` | Interrupt current input |
+| `Ctrl+D` | Exit REPL |
+| `Up/Down` | Navigate history |
+| `Ctrl+R` | Reverse history search |
+| `Tab` | (Future: completion) |
+
+## Best Practices
+
+1. **Use variables** for multi-step workflows
+2. **Check status** regularly: `workspace status`
+3. **Review changes** before committing: `workspace diff`
+4. **Use aliases** for speed: `s`, `red`, `g`
+5. **Save important plans**: `plan load` → `plan edit` → `plan impl`
+
+## Integration with CLI
+
+The REPL can spawn CLI commands:
+
+```bash
+curd> test all --verbose
+# Spawns: curd test all --verbose --root <workspace>
+```
+
+## Use Cases
+
+### Rapid Exploration
+
+```bash
+curd> s Auth
+curd> g src/auth.rs::Auth depth=3
+curd> diagram uris=["src/auth.rs::Auth"] format="ascii"
+```
+
+### Iterative Refactoring
+
+```bash
+curd> workspace begin
+curd> let targets = search query="old_name"
+curd> # Edit each target
+curd> workspace diff
+curd> workspace commit
+```
+
+### Plan Development
+
+```bash
+curd> run check my_workflow.curd
+curd> run compile my_workflow.curd
+curd> plan load <compiled-plan-id>
+curd> plan graph
+curd> plan impl --session <session-id>
+```
+
+## See Also
+
+- [CLI Adapter](/control-plane/cli) - Command-line interface
+- [MCP Server](/control-plane/mcp-server) - Agent integration
+- [Control Plane Overview](/control-plane/overview) - Architecture

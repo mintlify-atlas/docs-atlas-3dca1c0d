@@ -1,0 +1,455 @@
+---
+title: 'Workspace Sessions'
+description: 'Shadow workspace model and transactional code mutation'
+---
+
+## Overview
+
+CURD's workspace session system provides **transactional safety** for code mutations. Instead of editing files directly, all changes happen in a shadow workspace until you explicitly commit them.
+
+<Note>
+  Think of workspace sessions like database transactions: `BEGIN`, make changes, `DIFF` to review, then `COMMIT` or `ROLLBACK`.
+</Note>
+
+## The Shadow Workspace Model
+
+### Architecture
+
+When you begin a session, CURD creates a complete copy of your workspace:
+
+```bash
+.curd/
+└── shadow/
+    ├── HEAD                          # Active transaction metadata
+    └── curd_shadow_<uuid>/          # Shadow workspace root
+        ├── src/
+        ├── Cargo.toml
+        └── ...                       # Full workspace copy
+```
+
+### Implementation
+
+```rust
+// From curd-core/src/transaction.rs:32-40
+pub struct ShadowStore {
+    pub workspace_root: PathBuf,
+    pub shadow_root: Option<PathBuf>,
+    active: bool,
+    staged_files: HashSet<PathBuf>,
+    base_hashes: HashMap<PathBuf, String>,  // SHA256 hashes
+    shadow_meta: HashMap<PathBuf, ShadowFileMeta>,
+    savepoints: Vec<Savepoint>,  // For nested transactions
+}
+```
+
+### Transaction State
+
+```rust
+// From curd-core/src/transaction.rs:17-23
+pub struct TransactionState {
+    pub active_uuid: String,
+    pub staged_files: Vec<PathBuf>,
+    pub base_hashes: HashMap<PathBuf, String>,
+    pub shadow_meta: HashMap<PathBuf, ShadowFileMeta>,
+}
+```
+
+## Transaction Flow
+
+<Steps>
+  <Step title="Begin">
+    Create a shadow workspace and lock the real workspace.
+    
+    ```bash
+    curd workspace begin
+    ```
+    
+    **What happens:**
+    1. Generates UUID for transaction: `curd_shadow_<uuid>`
+    2. Copies workspace to `.curd/shadow/<uuid>/`
+    3. Computes SHA256 hashes for all files (conflict detection)
+    4. Creates lock to prevent concurrent edits
+    5. Writes `HEAD` manifest
+    
+    <Note>
+      The shadow copy uses copy-on-write (CoW) when available for performance.
+    </Note>
+  </Step>
+  
+  <Step title="Edit">
+    Make changes in the shadow workspace.
+    
+    ```bash
+    curd edit src/lib.rs::alpha --code "pub fn alpha() { println!(\"updated\"); }"
+    ```
+    
+    **Behavior:**
+    - All edits target the shadow workspace
+    - Real workspace remains untouched
+    - Staged files tracked in `TransactionState`
+  </Step>
+  
+  <Step title="Diff">
+    Review changes before committing.
+    
+    ```bash
+    curd workspace diff
+    ```
+    
+    **Output includes:**
+    - File-level diffs (unified diff format)
+    - Symbol-level changes
+    - Graph impact summary
+  </Step>
+  
+  <Step title="Commit or Rollback">
+    Apply changes or discard them.
+    
+    <CodeGroup>
+    ```bash Commit
+    curd workspace commit
+    # Writes shadow changes back to workspace
+    # Performs conflict detection
+    # Cleans up shadow directory
+    ```
+    
+    ```bash Rollback
+    curd workspace rollback
+    # Discards all shadow changes
+    # Removes shadow directory
+    # Releases lock
+    ```
+    </CodeGroup>
+  </Step>
+</Steps>
+
+## Begin: Shadow Workspace Creation
+
+### Clone Process
+
+```rust
+// From curd-core/src/transaction.rs:173-196
+fn clone_workspace_to_shadow(
+    &self,
+    shadow_dir: &Path,
+) -> Result<(HashMap<PathBuf, String>, HashMap<PathBuf, ShadowFileMeta>)> {
+    let mut base_hashes = HashMap::new();
+    let mut shadow_meta = HashMap::new();
+    
+    let mut builder = WalkBuilder::new(&self.workspace_root);
+    builder
+        .hidden(false)
+        .ignore(true)
+        .git_ignore(true);
+    
+    // Excludes: .git, .curd, target/, node_modules/, etc.
+    // ...
+}
+```
+
+### Lock Mechanism
+
+The workspace is locked during active sessions:
+
+```bash
+# Attempting another session fails
+curd workspace begin
+# Error: "Cannot start transaction: Workspace is locked by another active transaction."
+```
+
+<Warning>
+  If CURD crashes during a session, the lock remains. Run `curd workspace status` to detect and `curd workspace rollback` to clean up.
+</Warning>
+
+## Diff: Change Preview
+
+### What Diff Shows
+
+<Accordion title="Staged Files">
+  Lists all modified files:
+  
+  ```diff
+  Staged files:
+    M src/lib.rs
+    M src/auth.rs
+    A src/new_module.rs
+  ```
+</Accordion>
+
+<Accordion title="File-Level Diffs">
+  Unified diff format for each changed file:
+  
+  ```diff
+  --- src/lib.rs
+  +++ src/lib.rs (shadow)
+  @@ -10,3 +10,4 @@
+   pub fn alpha() {
+  -    println!("old");
+  +    println!("updated");
+   }
+  ```
+</Accordion>
+
+<Accordion title="Symbol Impact">
+  Graph-aware change summary:
+  
+  ```yaml
+  Symbol changes:
+    - src/lib.rs::alpha (modified)
+      Callers: src/main.rs::main, src/beta.rs::run
+      Callees: None
+  ```
+</Accordion>
+
+### Usage
+
+<CodeGroup>
+```bash Full Diff
+curd workspace diff
+```
+
+```bash Summary Only
+curd workspace diff --summary
+```
+
+```bash Specific Files
+curd workspace diff src/lib.rs src/auth.rs
+```
+</CodeGroup>
+
+## Commit: Conflict-Aware Writeback
+
+### Conflict Detection
+
+CURD performs **three-way merge** conflict detection:
+
+```rust
+// From curd-core/src/transaction.rs:260-280 (conceptual)
+// 1. Compare base hash (from begin) vs current workspace hash
+if current_hash != base_hash {
+    // 2. Attempt three-way merge using git merge-file
+    let merge_result = Command::new("git")
+        .args(["merge-file", shadow_path, base_path, workspace_path])
+        .output();
+    
+    if merge_result.status.success() {
+        // Merged successfully
+    } else {
+        // Conflict detected
+        return Err("MERGE_CONFLICT: File modified externally during session");
+    }
+}
+```
+
+### Commit Process
+
+<Steps>
+  <Step title="Validate">
+    Check for external modifications.
+  </Step>
+  
+  <Step title="Merge">
+    Attempt three-way merge if conflicts detected.
+  </Step>
+  
+  <Step title="Write">
+    Copy shadow files to workspace.
+  </Step>
+  
+  <Step title="Clean Up">
+    Remove shadow directory and release lock.
+  </Step>
+</Steps>
+
+### Handling Conflicts
+
+If a file was modified externally:
+
+```bash
+curd workspace commit
+# Error: MERGE_CONFLICT: src/lib.rs modified externally during session.
+# Resolution:
+#   1. Review external changes: git diff src/lib.rs
+#   2. Rollback this session: curd workspace rollback
+#   3. Merge manually, then start new session
+```
+
+<Warning>
+  CURD does **not** auto-merge conflicts. You must resolve them manually.
+</Warning>
+
+## Rollback: Discard Changes
+
+### What Rollback Does
+
+1. **Removes shadow directory** (`.curd/shadow/<uuid>/`)
+2. **Deletes HEAD manifest**
+3. **Releases workspace lock**
+4. **Preserves real workspace** (no changes applied)
+
+```bash
+curd workspace rollback
+# Shadow workspace discarded. Real workspace unchanged.
+```
+
+<Note>
+  Rollback is **safe** and **instant**—no files are modified in the real workspace.
+</Note>
+
+## Nested Transactions (Savepoints)
+
+CURD supports nested transactions using savepoints:
+
+```rust
+// From curd-core/src/transaction.rs:42-46
+struct Savepoint {
+    staged_files: HashSet<PathBuf>,
+    base_hashes: HashMap<PathBuf, String>,
+}
+```
+
+### Usage
+
+```bash
+curd workspace begin       # Outer transaction
+curd edit src/lib.rs::alpha --code "..."
+
+curd workspace begin       # Inner savepoint (nested)
+curd edit src/lib.rs::beta --code "..."
+curd workspace rollback    # Rollback inner changes only
+
+curd workspace commit      # Commit outer transaction
+```
+
+<Accordion title="Savepoint Stack">
+  When you begin a session while one is already active:
+  
+  1. Current state pushed to `savepoints` stack
+  2. New staged files tracked separately
+  3. Rollback pops the stack
+  4. Commit applies all stacked changes
+</Accordion>
+
+## Recovery from Crashes
+
+If CURD crashes during a session, the `HEAD` manifest allows recovery:
+
+```rust
+// From curd-core/src/transaction.rs:66-93
+fn load_head(&mut self) {
+    let head = self.head_path();
+    if head.exists() {
+        if let Ok(state) = serde_json::from_str::<TransactionState>(&json) {
+            let shadow_dir = self.workspace_root
+                .join(".curd")
+                .join("shadow")
+                .join(&state.active_uuid);
+            if shadow_dir.exists() {
+                // Restore active session
+                self.shadow_root = Some(shadow_dir);
+                self.active = true;
+                // ...
+            }
+        }
+    }
+}
+```
+
+### Recovery Steps
+
+```bash
+# Check for interrupted session
+curd workspace status
+# Output: "Active transaction: curd_shadow_abc123"
+
+# Review changes
+curd workspace diff
+
+# Commit or rollback
+curd workspace commit
+# or
+curd workspace rollback
+```
+
+## Workspace Commands
+
+<CardGroup cols={2}>
+  <Card title="begin" icon="play">
+    Start a new transaction and create shadow workspace.
+  </Card>
+  <Card title="status" icon="circle-info">
+    Show active transaction state and staged files.
+  </Card>
+  <Card title="diff" icon="code-compare">
+    Preview changes before committing.
+  </Card>
+  <Card title="commit" icon="check">
+    Apply shadow changes to workspace with conflict detection.
+  </Card>
+  <Card title="rollback" icon="rotate-left">
+    Discard all changes and clean up shadow workspace.
+  </Card>
+  <Card title="list" icon="list">
+    List all workspace sessions (active and historical).
+  </Card>
+</CardGroup>
+
+## Session Requirements
+
+Certain operations **require** an active session:
+
+<Warning>
+  **Mutation tools require sessions:**
+  - `edit`
+  - `manage_file` (create, delete, rename)
+  - Destructive `shell` commands
+  - Plan execution with mutations
+  
+  Attempting these without a session will fail with:
+  ```
+  Error: Cannot edit: Workspace is locked. Open a session first.
+  ```
+</Warning>
+
+### Enforced by Profiles
+
+Profiles can mandate session usage:
+
+```toml
+# In settings.toml
+[profiles.supervised]
+session_required_for_change = true
+```
+
+See [Profiles and Policies](/concepts/profiles-and-policies) for details.
+
+## Best Practices
+
+<Steps>
+  <Step title="One Session at a Time">
+    Avoid running multiple CURD instances concurrently on the same workspace.
+  </Step>
+  
+  <Step title="Review Before Commit">
+    Always run `curd workspace diff` before committing.
+  </Step>
+  
+  <Step title="Small, Focused Sessions">
+    Keep transactions scoped to related changes for easier review.
+  </Step>
+  
+  <Step title="Clean Up After Crashes">
+    If CURD crashes, check `curd workspace status` and rollback if needed.
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Scripts and Plans" icon="file-code" href="/concepts/scripts-and-plans">
+    Learn how to automate workflows with `.curd` scripts
+  </Card>
+  <Card title="Code Intelligence" icon="magnifying-glass" href="/concepts/code-intelligence">
+    Understand how search, graph, and read work within sessions
+  </Card>
+</CardGroup>

@@ -1,0 +1,457 @@
+---
+title: Transaction Model
+description: Shadow workspace and transaction lifecycle
+---
+
+## Overview
+
+CURD uses a **shadow workspace transaction model** to provide safe, isolated, and conflict-aware code mutations.
+
+<Info>
+  The transaction model is implemented in `curd-core/src/transaction.rs` via the `ShadowStore` type.
+</Info>
+
+## Core Concept
+
+When you begin a transaction:
+
+1. CURD **clones** your workspace to `.curd/shadow/<uuid>/`
+2. All mutations happen in the **shadow workspace**
+3. You can **diff** to see pending changes
+4. You **commit** to apply changes back, or **rollback** to discard
+
+```mermaid
+flowchart LR
+    A[Workspace] -->|begin| B[Shadow Copy]
+    B -->|edit| C[Modified Shadow]
+    C -->|diff| D[Review Changes]
+    D -->|commit| E[Updated Workspace]
+    D -->|rollback| A
+```
+
+## ShadowStore Invariants
+
+From `AGENTS.md`:
+
+<Warning>
+  **Mandatory invariants:**
+  
+  1. Never write outside workspace root
+  2. `begin` creates physical shadow workspace (`.curd/shadow/root`)
+  3. `diff` reflects staged + implicit shadow changes
+  4. `commit` performs conflict-aware writeback
+  5. `rollback` cleans shadow state without mutating workspace files
+  6. **MANDATORY SESSIONS**: Agents MUST open a session via `workspace(action: 'begin')` before calling any state-mutating tools
+</Warning>
+
+## Transaction Lifecycle
+
+### 1. Begin
+
+```bash
+curd workspace begin
+```
+
+What happens:
+
+1. **Generate UUID** - Create unique transaction identifier
+2. **Create shadow directory** - `.curd/shadow/curd_shadow_<uuid>/`
+3. **Clone workspace** - Copy-on-Write (CoW) copy of all files
+4. **Capture base hashes** - SHA-256 of each file for conflict detection
+5. **Write HEAD manifest** - Save transaction state to `.curd/shadow/HEAD`
+6. **Lock workspace** - Prevent concurrent transactions
+
+```rust
+// From curd-core/src/transaction.rs
+pub fn begin(&mut self) -> Result<()> {
+    let shadow_dir = self.workspace_root
+        .join(".curd")
+        .join("shadow")
+        .join(format!("curd_shadow_{}", Uuid::new_v4()));
+    
+    fs::create_dir_all(&shadow_dir)?;
+    let (base_hashes, shadow_meta) = self.clone_workspace_to_shadow(&shadow_dir)?;
+    
+    self.shadow_root = Some(shadow_dir);
+    self.active = true;
+    self.base_hashes = base_hashes;
+    self.shadow_meta = shadow_meta;
+    
+    self.write_head()?;
+    Ok(())
+}
+```
+
+<Note>
+  The shadow directory is created **inside** `.curd/shadow/` to avoid macOS permissions issues with `/var/folders`.
+</Note>
+
+### 2. Stage
+
+When you edit a file, it's staged to the shadow workspace:
+
+```rust
+pub fn stage(&mut self, path: &Path, new_content: &str) -> Result<()> {
+    let shadow_root = self.shadow_root.as_ref()
+        .ok_or_else(|| anyhow!("No active shadow root"))?;
+    
+    let rel_path = path.strip_prefix(&self.workspace_root)?;
+    let dest_path = shadow_root.join(rel_path);
+    
+    fs::write(&dest_path, new_content)?;
+    self.staged_files.insert(rel_path.to_path_buf());
+    self.write_head()?;
+    
+    Ok(())
+}
+```
+
+<Tip>
+  Staged files are tracked in the HEAD manifest, so they survive process restarts.
+</Tip>
+
+### 3. Diff
+
+```bash
+curd workspace diff
+```
+
+What happens:
+
+1. **Compare shadow to baseline** - For each staged file
+2. **Generate unified diff** - Show additions/deletions
+3. **Include metadata** - File paths, line numbers
+4. **Graph impact summary** - (Optional) Show affected symbols
+
+```rust
+pub fn diff(&self) -> Result<String> {
+    let mut output = String::new();
+    
+    for staged_path in &self.staged_files {
+        let workspace_file = self.workspace_root.join(staged_path);
+        let shadow_file = self.shadow_root.as_ref().unwrap().join(staged_path);
+        
+        let original = fs::read_to_string(&workspace_file)
+            .unwrap_or_default();
+        let modified = fs::read_to_string(&shadow_file)
+            .unwrap_or_default();
+        
+        let diff = generate_unified_diff(&original, &modified);
+        output.push_str(&diff);
+    }
+    
+    Ok(output)
+}
+```
+
+### 4. Commit
+
+```bash
+curd workspace commit
+```
+
+What happens:
+
+1. **Conflict detection** - Check if baseline files changed
+2. **Three-way merge** - Attempt automatic conflict resolution
+3. **Write back to workspace** - Copy shadow files to workspace
+4. **Run graph audit** - Check architectural integrity
+5. **Clean shadow workspace** - Remove shadow directory
+6. **Delete HEAD manifest** - Transaction complete
+7. **Unlock workspace** - Allow new transactions
+
+```rust
+pub fn commit(&mut self, allow_conflicts: bool) -> Result<()> {
+    // Check for conflicts
+    for (rel_path, base_hash) in &self.base_hashes {
+        if self.staged_files.contains(rel_path) {
+            let workspace_file = self.workspace_root.join(rel_path);
+            if workspace_file.exists() {
+                let current_hash = compute_file_hash(&workspace_file)?;
+                if current_hash != *base_hash && !allow_conflicts {
+                    // Attempt three-way merge
+                    self.attempt_merge(rel_path)?;
+                }
+            }
+        }
+    }
+    
+    // Copy shadow files back to workspace
+    for staged_path in &self.staged_files {
+        let shadow_file = self.shadow_root.as_ref().unwrap().join(staged_path);
+        let workspace_file = self.workspace_root.join(staged_path);
+        fs::copy(&shadow_file, &workspace_file)?;
+    }
+    
+    // Clean up
+    self.cleanup()?;
+    Ok(())
+}
+```
+
+### 5. Rollback
+
+```bash
+curd workspace rollback
+```
+
+What happens:
+
+1. **Remove shadow directory** - Delete all shadow files
+2. **Clear staged files** - Reset tracking
+3. **Delete HEAD manifest** - Transaction aborted
+4. **Unlock workspace** - Allow new transactions
+
+```rust
+pub fn rollback(&mut self) -> Result<()> {
+    self.cleanup()?;
+    Ok(())
+}
+
+fn cleanup(&mut self) -> Result<()> {
+    if let Some(ref shadow_root) = self.shadow_root {
+        if shadow_root.exists() {
+            fs::remove_dir_all(shadow_root)?;
+        }
+    }
+    
+    fs::remove_file(self.head_path()).ok();
+    self.shadow_root = None;
+    self.active = false;
+    self.staged_files.clear();
+    self.base_hashes.clear();
+    self.shadow_meta.clear();
+    
+    Ok(())
+}
+```
+
+## Conflict Behavior
+
+From `AGENTS.md`:
+
+> If base hash mismatch detected, attempt three-way merge via `git merge-file`.
+
+Conflict resolution strategy:
+
+1. **Detect conflicts** - Compare current workspace hash to base hash
+2. **Attempt automatic merge** - Use `git merge-file` for three-way merge
+3. **Mark conflicts** - Add conflict markers if merge fails
+4. **Require manual resolution** - User must resolve before commit
+
+```rust
+fn attempt_merge(&self, rel_path: &Path) -> Result<()> {
+    let base_file = self.workspace_root.join(rel_path);
+    let shadow_file = self.shadow_root.as_ref().unwrap().join(rel_path);
+    let temp_base = create_temp_copy(&base_file)?;
+    
+    let status = Command::new("git")
+        .arg("merge-file")
+        .arg(&shadow_file)
+        .arg(&temp_base)
+        .arg(&base_file)
+        .status()?;
+    
+    if !status.success() {
+        anyhow::bail!("Merge conflict in {}", rel_path.display());
+    }
+    
+    Ok(())
+}
+```
+
+<Warning>
+  If conflicts cannot be auto-resolved, commit fails and requires manual intervention.
+</Warning>
+
+## Nested Transactions (Savepoints)
+
+CURD supports nested transactions via savepoints:
+
+```bash
+curd workspace begin       # Outer transaction
+curd workspace begin       # Nested savepoint
+curd workspace rollback    # Rollback to outer
+curd workspace commit      # Commit outer
+```
+
+Implementation:
+
+```rust
+pub fn begin(&mut self) -> Result<()> {
+    if self.active {
+        // Push current state to savepoints stack
+        self.savepoints.push(Savepoint {
+            staged_files: self.staged_files.clone(),
+            base_hashes: self.base_hashes.clone(),
+        });
+        return Ok(());
+    }
+    
+    // Create new transaction
+    // ...
+}
+```
+
+<Note>
+  Savepoints are useful for tentative edits within a larger transaction.
+</Note>
+
+## Recovery from Interruption
+
+If CURD crashes or is killed, the transaction can be recovered:
+
+```rust
+fn load_head(&mut self) {
+    let head = self.head_path();
+    if head.exists() {
+        if let Ok(state) = serde_json::from_str::<TransactionState>(&fs::read_to_string(&head)?) {
+            let shadow_dir = self.workspace_root
+                .join(".curd")
+                .join("shadow")
+                .join(&state.active_uuid);
+            
+            if shadow_dir.exists() {
+                self.shadow_root = Some(shadow_dir);
+                self.active = true;
+                self.staged_files = state.staged_files.into_iter().collect();
+                self.base_hashes = state.base_hashes;
+                self.shadow_meta = state.shadow_meta;
+                
+                log::info!("Recovered active transaction: {}", state.active_uuid);
+            }
+        }
+    }
+}
+```
+
+<Tip>
+  When CURD starts, it checks for `.curd/shadow/HEAD` and automatically recovers any interrupted transaction.
+</Tip>
+
+## Shadow Workspace Structure
+
+```
+workspace/
+├── .curd/
+│   └── shadow/
+│       ├── HEAD                          # Active transaction manifest
+│       └── curd_shadow_<uuid>/          # Shadow workspace copy
+│           ├── src/
+│           │   ├── lib.rs               # Modified copy
+│           │   └── main.rs              # Modified copy
+│           └── Cargo.toml               # Modified copy
+├── src/
+│   ├── lib.rs                            # Original workspace
+│   └── main.rs
+└── Cargo.toml
+```
+
+## Performance Optimizations
+
+### Copy-on-Write (CoW)
+
+On supported filesystems (APFS, Btrfs, ZFS), CURD uses CoW:
+
+```rust
+fs::copy(source_path, &dest_path)?;  // CoW if supported
+```
+
+<Note>
+  CoW dramatically reduces shadow workspace creation time on large repositories.
+</Note>
+
+### Metadata Tracking
+
+CURD tracks file metadata to skip unchanged files:
+
+```rust
+pub struct ShadowFileMeta {
+    pub size: u64,
+    pub mtime_secs: u64,
+}
+```
+
+If size and mtime match, skip re-hashing.
+
+### Incremental Diff
+
+Only diff staged files, not the entire workspace:
+
+```rust
+for staged_path in &self.staged_files {
+    // Only diff this file
+}
+```
+
+## Session Enforcement
+
+From the control plane architecture:
+
+> Mutating tool calls require an active workspace session.
+
+The control plane rejects mutations without a session:
+
+```rust
+if is_mutating_tool(tool_name) && !ctx.shadow_store.is_active() {
+    return Err(json!({
+        "error": "session_required",
+        "message": "You must begin a workspace session before editing"
+    }));
+}
+```
+
+<Warning>
+  This is enforced at the control plane level, **not** in individual engines.
+</Warning>
+
+## Best Practices
+
+1. **Always begin before mutations** - `workspace begin` → edit → `workspace commit`
+2. **Review diffs** - Use `workspace diff` to see changes before commit
+3. **Small transactions** - Keep transactions focused and short-lived
+4. **Commit frequently** - Don't leave sessions open indefinitely
+5. **Use savepoints** - For tentative edits within a transaction
+
+## Troubleshooting
+
+### Stuck in Read-Only Mode
+
+If another CURD instance has an active session:
+
+```bash
+# Check for orphaned lock
+rm .curd/shadow/HEAD
+
+# Or force-delete shadow workspace
+rm -rf .curd/shadow/curd_shadow_*
+```
+
+### Merge Conflicts
+
+If commit fails due to conflicts:
+
+```bash
+curd workspace diff  # Review conflicts
+# Manually resolve conflicts in workspace
+curd workspace rollback  # Discard shadow
+```
+
+### Recovery Failed
+
+If HEAD recovery fails:
+
+```bash
+# Manually clean up
+rm .curd/shadow/HEAD
+rm -rf .curd/shadow/curd_shadow_*
+
+# Start fresh
+curd workspace begin
+```
+
+## See Also
+
+- [WorkspaceEngine](/architecture/engines#workspaceengine) - Engine implementation
+- [Control Plane Overview](/control-plane/overview) - Session enforcement
+- [EditEngine](/architecture/engines#editengine) - Mutation operations

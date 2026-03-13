@@ -1,0 +1,159 @@
+---
+title: 'Core Concepts Overview'
+description: 'Understanding the four foundational layers of CURD'
+---
+
+## The CURD Mental Model
+
+CURD is a code-intelligence control plane for humans and agents. It's designed around four foundational layers that work together to provide safe, structural code understanding and mutation.
+
+<Note>
+  Think of CURD as a smart control layer between you (or an agent) and your codebase—not just text processing, but structural understanding with safety guarantees.
+</Note>
+
+## The Four Layers
+
+<Steps>
+  <Step title="Code Intelligence">
+    Understand your codebase structurally, not just textually.
+    
+    **Tools:**
+    - `search` - BM25/FTS-backed ranked retrieval
+    - `graph` - Dependency and call graph traversal
+    - `read` - URI-based symbol and file reads
+    
+    This layer uses Tree-sitter for semantic parsing and gives you precise entry points into complex codebases.
+  </Step>
+  
+  <Step title="Safe Mutation">
+    Mutate code inside a shadow workspace with full rollback capability.
+    
+    **Tools:**
+    - `edit` - Symbol-aware code mutation
+    - `workspace` sessions - Transactional boundaries
+    - Shadow diffs - Preview changes before committing
+    
+    All mutations happen in `.curd/shadow/` until you explicitly commit them.
+  </Step>
+  
+  <Step title="Authoring">
+    Author repeatable workflows in `.curd` source scripts.
+    
+    **Features:**
+    - Readable workflow language
+    - Structured explainability comments
+    - Parameterized scripts with `arg` and `let`
+    - Control flow with `sequence`, `atomic`, `parallel`
+    
+    Scripts are human-readable and version-controllable.
+  </Step>
+  
+  <Step title="Governed Execution">
+    Compile scripts into governed plan artifacts with safeguards.
+    
+    **Features:**
+    - Compiled plan artifacts with metadata
+    - Profile-based capability gating
+    - Policy enforcement
+    - Runtime ceilings (`full` vs `lite`)
+    
+    This layer makes CURD suitable for both local workflows and enterprise agent harnesses.
+  </Step>
+</Steps>
+
+## How They Work Together
+
+```mermaid
+flowchart TD
+    A[Code Intelligence] -->|Inform| B[Safe Mutation]
+    C[Authoring] -->|Defines| D[Governed Execution]
+    A -->|Used by| C
+    D -->|Executes| B
+    B -->|Updates| A
+```
+
+<Accordion title="Local Developer Workflow">
+  If you only want local coding assistance:
+  
+  1. Use **code intelligence** to understand the codebase
+  2. Use **safe mutation** with workspace sessions
+  3. Stay mostly in layers 1 and 2
+  
+  ```bash
+  curd search alpha
+  curd read src/lib.rs::alpha
+  curd workspace begin
+  curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+  curd workspace commit
+  ```
+</Accordion>
+
+<Accordion title="Agent/Team Workflow">
+  If you want agentic workflows with governance:
+  
+  1. Use **code intelligence** to explore
+  2. Author workflows in **`.curd` scripts**
+  3. Compile to **plan artifacts**
+  4. Execute with **profiles and policies**
+  
+  ```bash
+  curd run check fix_alpha.curd
+  curd run compile fix_alpha.curd
+  curd plan edit <plan-id>
+  curd workspace begin
+  curd run fix_alpha.curd
+  curd workspace commit
+  ```
+</Accordion>
+
+## Why This Architecture?
+
+Most coding tools make you choose between:
+
+- **Fast but sloppy** local automation
+- **Heavy but governed** enterprise automation
+
+CURD keeps both:
+
+<CardGroup cols={2}>
+  <Card title="Source Layer" icon="code">
+    `.curd` scripts stay readable and lightweight
+  </Card>
+  <Card title="Execution Layer" icon="shield-check">
+    Plan artifacts provide explicit governance
+  </Card>
+  <Card title="Local Use" icon="user">
+    Safer workflows without ceremony
+  </Card>
+  <Card title="Enterprise Use" icon="building">
+    Sessions, profiles, and reviewable execution
+  </Card>
+</CardGroup>
+
+## What Makes CURD Different
+
+1. **Structural Understanding**: Tree-sitter parsing + graph analysis, not just regex
+2. **Transactional Safety**: Shadow workspace model with conflict detection
+3. **Profile-Based Control**: Same binary, different capability boundaries
+4. **Explainability**: Scripts carry intent, plans carry execution metadata
+
+<Warning>
+  CURD is a **control plane**, not a replacement for your editor or IDE. It's designed to work alongside your existing tools.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Code Intelligence" icon="magnifying-glass" href="/concepts/code-intelligence">
+    Learn about search, graph, and read engines
+  </Card>
+  <Card title="Workspace Sessions" icon="folder-tree" href="/concepts/workspace-sessions">
+    Understand shadow workspaces and transactions
+  </Card>
+  <Card title="Scripts and Plans" icon="file-code" href="/concepts/scripts-and-plans">
+    Author repeatable workflows
+  </Card>
+  <Card title="Profiles and Policies" icon="user-shield" href="/concepts/profiles-and-policies">
+    Configure runtime behavior and governance
+  </Card>
+</CardGroup>

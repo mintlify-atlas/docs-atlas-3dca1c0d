@@ -1,0 +1,346 @@
+---
+title: Your First CURD Workflow
+description: Complete walkthrough from initialization to your first successful operation
+---
+
+This guide walks you through the shortest path from checkout to a real CURD workflow. You'll learn how to initialize a repository, perform read-only operations, and execute your first safe mutation.
+
+## Mental Model
+
+Before diving in, understand these four layers:
+
+- **Search and graph**: Your understanding layer
+- **Workspace sessions**: Your safety layer
+- **`.curd` scripts**: Your authoring layer
+- **Compiled plan artifacts**: Your governed execution layer
+
+## What CURD Is
+
+CURD is a code-intelligence control plane with:
+
+- Symbol-aware search and reads
+- Graph-aware traversal and impact analysis
+- Workspace-shadow sessions for safe mutation
+- `.curd` source scripts for authoring intent
+- Compiled plan artifacts for governed execution
+
+## Installation and Build
+
+<Steps>
+
+<Step title="Build the Rust binary">
+
+```bash
+~/.cargo/bin/cargo build --release
+```
+
+</Step>
+
+<Step title="Install Python binding (optional)">
+
+```bash
+cd curd-python
+uv pip install .
+```
+
+</Step>
+
+<Step title="Install Node binding (optional)">
+
+```bash
+cd curd-node
+bun install
+```
+
+</Step>
+
+</Steps>
+
+## Initialize a Repository
+
+From the root of the project you want CURD to manage:
+
+<Steps>
+
+<Step title="Initialize CURD workspace">
+
+```bash
+curd init
+```
+
+This creates the local `.curd/` workspace state and detects:
+- Source layout
+- Build adapters
+- Dependency ecosystem
+- Plugin-derived language/build metadata when enabled
+
+</Step>
+
+<Step title="Verify the setup">
+
+```bash
+curd doctor .
+```
+
+</Step>
+
+</Steps>
+
+## First Read-Only Workflow
+
+Start with CURD's understanding capabilities before attempting any mutations.
+
+<Steps>
+
+<Step title="Search for a symbol">
+
+```bash
+curd search alpha
+```
+
+This gives you a symbol hit using BM25/FTS ranked search.
+
+</Step>
+
+<Step title="Read the symbol definition">
+
+```bash
+curd read src/lib.rs::alpha
+```
+
+Get a direct source read with context.
+
+</Step>
+
+<Step title="Explore the dependency graph">
+
+```bash
+curd graph src/lib.rs::alpha --direction both --depth 2
+```
+
+Visualize the impact neighborhood with:
+- **both**: Shows callers and callees
+- **depth 2**: Explores two levels of relationships
+
+</Step>
+
+</Steps>
+
+<Tip>
+Use read-only operations to understand your codebase before making changes. This builds the mental model you need for safe mutations.
+</Tip>
+
+## First Safe Mutation Workflow
+
+CURD requires a workspace session before any mutation. This is your safety net.
+
+<Steps>
+
+<Step title="Begin a workspace session">
+
+```bash
+curd workspace begin
+```
+
+This creates a shadow workspace at `.curd/shadow/` where changes are staged.
+
+</Step>
+
+<Step title="Make an edit">
+
+```bash
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+```
+
+The edit happens in the shadow workspace, not your actual files.
+
+</Step>
+
+<Step title="Inspect the changes">
+
+```bash
+curd workspace diff
+```
+
+Review what changed before committing.
+
+</Step>
+
+<Step title="Rollback or commit">
+
+If you want to discard the changes:
+
+```bash
+curd workspace rollback
+```
+
+If you want to apply the changes:
+
+```bash
+curd workspace commit
+```
+
+</Step>
+
+</Steps>
+
+<Warning>
+Always begin a workspace session before making edits. Attempting to edit without an active session will result in a barrier error.
+</Warning>
+
+## First `.curd` Script Workflow
+
+For repeatable workflows, author a `.curd` script instead of running individual commands.
+
+<Steps>
+
+<Step title="Author a script">
+
+Create `fix_alpha.curd`:
+
+```curd
+# explain: tighten alpha implementation safely
+use session required
+
+let patch = """
+pub fn alpha() {
+    println!("updated");
+}
+"""
+
+atomic {
+  edit uri="src/lib.rs::alpha" action="upsert" code=$patch
+  verify_impact strict=true
+}
+```
+
+</Step>
+
+<Step title="Check the script">
+
+```bash
+curd run check fix_alpha.curd
+```
+
+This compiles the script and reports:
+- Resolved targets
+- Graph-adjacent impact
+- Conflict risk
+- Session requirement
+- Suggested safeguards
+
+</Step>
+
+<Step title="Compile to a plan artifact">
+
+```bash
+curd run compile fix_alpha.curd
+```
+
+This emits a compiled plan artifact under `.curd/plans/`.
+
+</Step>
+
+<Step title="Edit plan defaults (optional)">
+
+```bash
+curd plan edit <plan-id>
+```
+
+Refine compiled defaults:
+- Choose a stricter profile
+- Lower output budgets
+- Reduce retries
+
+</Step>
+
+<Step title="Execute the script">
+
+```bash
+curd workspace begin
+curd run fix_alpha.curd
+curd workspace commit
+```
+
+</Step>
+
+</Steps>
+
+<Note>
+The `.curd` script is the source format for humans and agents. The compiled plan artifact is the execution contract for governance.
+</Note>
+
+## Two Recommended Workflows
+
+### Local Developer Workflow
+
+Use this if you want CURD as a serious coding assistant without a lot of ceremony.
+
+```bash
+curd search alpha
+curd read src/lib.rs::alpha
+curd graph src/lib.rs::alpha --direction both --depth 2
+
+curd workspace begin
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+curd workspace diff
+curd workspace rollback
+```
+
+### Agent or Team Workflow
+
+Use this if you want a reviewable authoring-to-execution flow.
+
+```bash
+curd run check fix_alpha.curd
+curd run compile fix_alpha.curd
+curd plan edit <plan-id>
+curd workspace begin
+curd run fix_alpha.curd
+curd workspace commit
+```
+
+## Modes and Profiles
+
+Two layers control behavior:
+
+1. **Runtime ceiling**
+   - `full`: Exposes the full implemented surface
+   - `lite`: Restrictive mode (search, read, edit, graph, workspace basics only)
+
+2. **Profile**
+   - Capability atoms selected in `settings.toml`
+   - Examples: `default`, `assist`, `supervised`, `autonomous`
+
+<Tip>
+`lite` is a hard ceiling. Profiles cannot escape it.
+</Tip>
+
+## What Makes CURD Different
+
+Most coding tools make you choose between:
+- Fast but sloppy local automation
+- Governed but heavy enterprise automation
+
+CURD aims to keep the source layer light while making the execution layer explicit.
+
+That means:
+- Local developers get repeatable safe workflows instead of prompt-only automation
+- Teams get sessions, profiles, plans, and reviewable execution boundaries without inventing a second platform
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Safe Mutation" icon="shield" href="/guides/safe-mutation">
+    Deep dive into workspace sessions and shadow mechanics
+  </Card>
+  <Card title="Authoring Scripts" icon="code" href="/guides/authoring-scripts">
+    Learn the `.curd` script syntax and structure
+  </Card>
+  <Card title="Compiled Plans" icon="file-contract" href="/guides/compiled-plans">
+    Understand plan artifacts and governance
+  </Card>
+  <Card title="Agent Integration" icon="robot" href="/guides/agent-integration">
+    Integrate CURD with agents and control planes
+  </Card>
+</CardGroup>

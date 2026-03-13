@@ -1,0 +1,595 @@
+---
+title: 'Scripts and Plans'
+description: '.curd source scripts and compiled plan artifacts'
+---
+
+## Overview
+
+CURD separates **authoring** from **governed execution**:
+
+- **`.curd` scripts** are human-readable source files for authoring intent
+- **Plan artifacts** are compiled execution contracts with safeguards and metadata
+
+This separation allows both:
+- **Local developers** to stay in readable scripts
+- **Teams** to insist on inspectable, governed execution artifacts
+
+<Note>
+  Think of `.curd` scripts as source code, and plan artifacts as compiled binaries with debug symbols.
+</Note>
+
+## The `.curd` Language
+
+### Supported Syntax
+
+<Accordion title="Directives">
+  - `use profile <name>` - Specify execution profile
+  - `use session required` - Mandate workspace session
+</Accordion>
+
+<Accordion title="Variables">
+  - `arg <name>: <type> = <default>` - Script arguments
+  - `let <name> = <value>` - Variable bindings
+  - Multiline strings with `"""`
+  - Variable interpolation with `$var`
+</Accordion>
+
+<Accordion title="Control Flow">
+  - `sequence { ... }` - Sequential execution
+  - `atomic { ... }` - All-or-nothing transaction
+  - `parallel { ... }` - Parallel execution (parsed but not yet implemented)
+  - `abort "reason"` - Halt execution
+</Accordion>
+
+<Accordion title="Tool Calls">
+  - Named arguments: `edit uri="src/lib.rs::alpha" code=$patch`
+  - Positional shorthand for common tools:
+    - `search "query"`
+    - `read "uri"`
+    - `shell "command"`
+</Accordion>
+
+### Script Structure
+
+```rust
+// From curd-core/src/script.rs:36-41
+pub struct CurdScript {
+    pub metadata: ScriptMetadata,
+    pub explainability: ScriptAnnotations,
+    pub args: Vec<ScriptArgDecl>,
+    pub body: Vec<ScriptStatement>,
+}
+```
+
+## Explainability Comments
+
+Structured comments are preserved into compiled metadata:
+
+<CodeGroup>
+```curd Explain
+# explain: Tighten auth validation without changing the public entrypoint
+```
+
+```curd Why
+# why: Downstream callers depend on the current function name
+# why: Security audit requires stricter token validation
+```
+
+```curd Risk
+# risk: Auth and session modules are tightly connected
+# risk: Changes here affect login flow
+```
+
+```curd Review
+# review: Security team must approve
+# review: Check impact on external API clients
+```
+
+```curd Tags
+# tag: security
+# tag: breaking-change
+```
+</CodeGroup>
+
+These comments appear in:
+- Plan artifact JSON
+- Execution logs
+- Review interfaces
+
+<Note>
+  Explainability comments are **not** code comments—they're structured metadata compiled into plan artifacts.
+</Note>
+
+## Example Scripts
+
+### Basic Edit Script
+
+```curd
+# explain: Update alpha function implementation
+use session required
+
+let patch = """
+pub fn alpha() {
+    println!("updated");
+}
+"""
+
+edit uri="src/lib.rs::alpha" action="upsert" code=$patch
+```
+
+### Parameterized Script
+
+```curd
+# explain: Validate any symbol with configurable strictness
+arg target_uri: string
+arg strict: bool = true
+
+let patch = """
+pub fn validate(token: &str) -> bool {
+    !token.is_empty()
+}
+"""
+
+atomic {
+    edit uri=$target_uri action="upsert" code=$patch
+    verify_impact strict=$strict
+}
+```
+
+### Multi-Step Workflow
+
+```curd
+# explain: Refactor authentication module safely
+# risk: Auth is a critical path
+# review: Security team approval required
+use profile supervised
+use session required
+
+arg dry_run: bool = false
+
+let new_validate = """
+pub fn validate(token: &str) -> Result<(), AuthError> {
+    if token.is_empty() {
+        Err(AuthError::InvalidToken)
+    } else {
+        Ok(())
+    }
+}
+"""
+
+sequence main {
+    # Step 1: Analyze impact
+    graph uri="src/auth.rs::validate" direction="both" depth=3
+    
+    # Step 2: Apply change atomically
+    atomic apply_refactor {
+        edit uri="src/auth.rs::validate" action="upsert" code=$new_validate
+        verify_impact strict=true
+    }
+    
+    # Step 3: Run tests
+    shell "cargo test --package auth"
+}
+```
+
+## Script Lifecycle
+
+<Steps>
+  <Step title="Check">
+    Parse and analyze script without mutation.
+    
+    ```bash
+    curd run check fix_auth.curd
+    ```
+    
+    **Reports:**
+    - Resolved targets
+    - Graph-adjacent impact
+    - Conflict risk
+    - Session requirement
+    - Suggested safeguards
+    
+    <Note>
+      This turns a script from "idea" into "something you can reason about."
+    </Note>
+  </Step>
+  
+  <Step title="Compile">
+    Generate a plan artifact with metadata.
+    
+    ```bash
+    curd run compile fix_auth.curd
+    ```
+    
+    **Outputs:** `.curd/plans/<plan-id>.json`
+    
+    ```json
+    {
+      "format": "curd_plan_artifact_v1",
+      "source_sha256": "abc123...",
+      "source_path": "fix_auth.curd",
+      "metadata": {
+        "profile": "supervised",
+        "session": "required"
+      },
+      "explainability": {
+        "explain": "Refactor authentication module safely",
+        "risk": ["Auth is a critical path"],
+        "review": ["Security team approval required"]
+      },
+      "safeguards": {
+        "session_required": true,
+        "mutation_targets": ["src/auth.rs::validate"]
+      },
+      "plan": { ... }
+    }
+    ```
+  </Step>
+  
+  <Step title="Edit Plan">
+    Refine compiled defaults interactively.
+    
+    ```bash
+    curd plan edit <plan-id>
+    ```
+    
+    **Editable fields:**
+    - Profile selection
+    - Default `output_limit`
+    - Per-node `output_limit`
+    - Default `retry_limit`
+    - Per-node `retry_limit`
+    
+    This is where teams add **stronger execution posture** after authoring.
+  </Step>
+  
+  <Step title="Execute">
+    Run the plan in a workspace session.
+    
+    ```bash
+    curd workspace begin
+    curd run fix_auth.curd
+    curd workspace commit
+    ```
+    
+    Or discard:
+    
+    ```bash
+    curd workspace rollback
+    ```
+  </Step>
+</Steps>
+
+## Compiled Plan Artifacts
+
+### Artifact Structure
+
+```rust
+// From curd-core/src/script.rs:79-92
+pub struct CompiledCurdPlanArtifact {
+    pub format: String,
+    pub source_kind: String,
+    pub source_sha256: String,        // SHA256 of source script
+    pub source_path: Option<String>,   // Path to .curd file
+    pub metadata: ScriptMetadata,      // Profile, session
+    pub arg_bindings: Map<String, Value>,  // Bound arguments
+    pub explainability: ScriptAnnotations, // explain, why, risk, etc.
+    pub safeguards: CompiledCurdSafeguards,
+    pub runtime_ceiling: Option<String>,   // full vs lite
+    pub plan: Plan,
+    pub compiled_dsl: Vec<DslNode>,
+    pub node_artifacts: Vec<CompiledCurdPlanNodeArtifact>,
+}
+```
+
+### Why Plans Matter
+
+Plan artifacts provide:
+
+<CardGroup cols={2}>
+  <Card title="Bound Arguments" icon="link">
+    Arguments are resolved at compile time, not runtime.
+  </Card>
+  <Card title="Explainability" icon="book">
+    Intent is captured in structured metadata.
+  </Card>
+  <Card title="Safeguards" icon="shield">
+    Session requirements and mutation targets are explicit.
+  </Card>
+  <Card title="Execution History" icon="clock">
+    Plan artifacts form an auditable execution log.
+  </Card>
+</CardGroup>
+
+### Viewing Plans
+
+```bash
+# List all plans
+curd plan list
+
+# Show plan details
+curd plan show <plan-id>
+
+# Edit plan settings
+curd plan edit <plan-id>
+
+# Delete plan
+curd plan delete <plan-id>
+```
+
+## Script Arguments
+
+Arguments let one source script emit **multiple concrete plan artifacts**.
+
+### Declaring Arguments
+
+```curd
+arg target_uri: string
+arg strict: bool = true
+arg description: string = "default description"
+```
+
+### Binding Arguments
+
+<CodeGroup>
+```bash CLI
+curd run check fix.curd --target-uri src/lib.rs::alpha
+curd run compile fix.curd --target-uri src/lib.rs::alpha --strict false
+```
+
+```bash Multiple Targets
+# Compile separate plans for different targets
+curd run compile fix.curd --target-uri src/lib.rs::alpha
+curd run compile fix.curd --target-uri src/lib.rs::beta
+curd run compile fix.curd --target-uri src/auth.rs::validate
+```
+</CodeGroup>
+
+Each binding produces a **separate plan artifact** with unique:
+- `source_sha256` (includes bound arguments)
+- `plan-id`
+- `arg_bindings`
+
+## Tool Call Statements
+
+### Named Arguments
+
+```curd
+edit uri="src/lib.rs::alpha" action="upsert" code=$patch adaptation_justification="Fixing bug"
+```
+
+### Positional Shorthand
+
+For common tools, positional syntax is supported:
+
+```rust
+// From curd-core/src/script.rs:900-914
+fn expand_positional_to_named(tool: &str, positional: &[Value]) -> Result<Value> {
+    let single = positional[0].clone();
+    Ok(match tool {
+        "search" => json!({ "query": single }),
+        "read" | "graph" | "lsp" | "diagram" => json!({ "uris": [single] }),
+        "shell" => json!({ "command": single }),
+        _ => bail!("tool '{}' requires named arguments in .curd scripts", tool),
+    })
+}
+```
+
+<CodeGroup>
+```curd Named
+search query="authentication"
+read uris=["src/lib.rs::alpha"]
+shell command="cargo build"
+```
+
+```curd Shorthand
+search "authentication"
+read "src/lib.rs::alpha"
+shell "cargo build"
+```
+</CodeGroup>
+
+## Control Flow
+
+### Sequence Blocks
+
+Run statements in order:
+
+```curd
+sequence main {
+    search "alpha"
+    read "src/lib.rs::alpha"
+    edit uri="src/lib.rs::alpha" code=$patch
+}
+```
+
+If any step fails, execution halts.
+
+### Atomic Blocks
+
+All-or-nothing transaction:
+
+```curd
+atomic {
+    edit uri="src/lib.rs::alpha" code=$patch_alpha
+    edit uri="src/lib.rs::beta" code=$patch_beta
+    verify_impact strict=true
+}
+```
+
+If any step fails, **all changes in the block are rolled back**.
+
+<Warning>
+  Atomic blocks require a workspace session. They create a nested savepoint internally.
+</Warning>
+
+### Parallel Blocks (Future)
+
+```curd
+parallel {
+    search "alpha"
+    search "beta"
+    search "gamma"
+}
+```
+
+<Note>
+  Parallel blocks are **parsed** but **not yet implemented**. Compilation will reject them.
+</Note>
+
+## Trust Model
+
+<Steps>
+  <Step title="Source Layer">
+    `.curd` files are normal source files—readable, version-controlled, diffable.
+  </Step>
+  
+  <Step title="Compilation Layer">
+    Scripts are compiled with:
+    - Bound arguments
+    - Safeguard analysis
+    - Graph impact preview
+    - Conflict detection hints
+  </Step>
+  
+  <Step title="Execution Layer">
+    Plan artifacts are the **execution objects**.
+    - Profiles gate capabilities
+    - Policies enforce boundaries
+    - Sessions provide rollback
+  </Step>
+</Steps>
+
+This separation means:
+- **Humans and agents** author `.curd`
+- **CURD** enriches with metadata
+- **Governance** is applied at execution time
+
+## When to Use Scripts
+
+Use `.curd` scripts when you want:
+
+<CardGroup cols={2}>
+  <Card title="Readable Workflows" icon="book">
+    Human-friendly syntax over raw JSON
+  </Card>
+  <Card title="Reusable Patterns" icon="repeat">
+    Parameterized scripts for common tasks
+  </Card>
+  <Card title="Iterative Preflight" icon="magnifying-glass">
+    Graph-aware impact analysis with `check`
+  </Card>
+  <Card title="Version Control" icon="code-branch">
+    Track workflow evolution in Git
+  </Card>
+</CardGroup>
+
+## When to Care About Plans
+
+Use compiled plan artifacts when you need:
+
+<CardGroup cols={2}>
+  <Card title="Execution History" icon="clock-rotate-left">
+    Auditable record of what ran
+  </Card>
+  <Card title="Explicit Safeguards" icon="shield-halved">
+    Mandatory session requirements
+  </Card>
+  <Card title="Inspectable Defaults" icon="eye">
+    Review retry limits, output budgets
+  </Card>
+  <Card title="Governance" icon="gavel">
+    Policy enforcement and capability gating
+  </Card>
+</CardGroup>
+
+<Note>
+  If you're building **internal agent infrastructure**, plan artifacts are the most important layer—they're the execution contract.
+</Note>
+
+## Real-World Example
+
+A complete workflow from authoring to execution:
+
+<Steps>
+  <Step title="Author Script">
+    Create `refactor_auth.curd`:
+    
+    ```curd
+    # explain: Migrate auth module to new error handling pattern
+    # risk: Auth is a critical path
+    # review: Security team approval required
+    # tag: security, refactor
+    use profile supervised
+    use session required
+    
+    arg target: string
+    arg run_tests: bool = true
+    
+    let new_impl = """
+    pub fn validate(token: &str) -> Result<(), AuthError> {
+        if token.is_empty() {
+            Err(AuthError::InvalidToken)
+        } else {
+            Ok(())
+        }
+    }
+    """
+    
+    sequence main {
+        graph uri=$target direction="both" depth=2
+        
+        atomic apply {
+            edit uri=$target action="upsert" code=$new_impl
+            verify_impact strict=true
+        }
+        
+        shell "cargo test --package auth"
+    }
+    ```
+  </Step>
+  
+  <Step title="Check">
+    ```bash
+    curd run check refactor_auth.curd --target "src/auth.rs::validate"
+    # Reports impact, session requirement, safeguards
+    ```
+  </Step>
+  
+  <Step title="Compile">
+    ```bash
+    curd run compile refactor_auth.curd --target "src/auth.rs::validate"
+    # Outputs: .curd/plans/a1b2c3d4.json
+    ```
+  </Step>
+  
+  <Step title="Review Plan">
+    ```bash
+    curd plan show a1b2c3d4
+    # Review explainability, safeguards, mutation targets
+    
+    curd plan edit a1b2c3d4
+    # Optionally adjust retry limits, output budgets
+    ```
+  </Step>
+  
+  <Step title="Execute">
+    ```bash
+    curd workspace begin
+    curd run refactor_auth.curd --target "src/auth.rs::validate"
+    curd workspace diff
+    curd workspace commit
+    ```
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Profiles and Policies" icon="user-shield" href="/concepts/profiles-and-policies">
+    Learn how to gate script execution with profiles
+  </Card>
+  <Card title="Workspace Sessions" icon="folder-tree" href="/concepts/workspace-sessions">
+    Understand transactional safety for script execution
+  </Card>
+</CardGroup>

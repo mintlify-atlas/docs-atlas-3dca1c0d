@@ -1,0 +1,307 @@
+---
+title: Language Packages (.curdl)
+description: Extend CURD with custom language support and Tree-sitter grammars
+---
+
+Language packages (`.curdl`) extend CURD's code intelligence with support for new programming languages, custom grammars, and build system metadata.
+
+## What Language Packages Provide
+
+A `.curdl` package includes:
+
+- **File extension mappings** - Associate file extensions with languages
+- **Tree-sitter grammar** - Native grammar library for parsing
+- **Query bundles** (optional) - Tree-sitter queries for symbol extraction
+- **Build system metadata** (optional) - Integration with build adapters
+- **LSP adapter info** (optional) - Language server configuration
+- **Debug adapter info** (optional) - Debugger integration details
+
+## Package Structure
+
+A language package contains:
+
+```
+payload/
+├── manifest.json          # Package metadata and configuration
+├── libgrammer.so         # Compiled Tree-sitter grammar (Linux)
+├── libgrammer.dylib      # Compiled Tree-sitter grammar (macOS)
+├── grammar.dll           # Compiled Tree-sitter grammar (Windows)
+└── queries/              # Optional Tree-sitter query files
+    ├── highlights.scm
+    ├── locals.scm
+    └── tags.scm
+```
+
+## Manifest Format
+
+The manifest template is located at:
+
+```
+curd-core/templates/lang_plugin.curdl.template.json
+```
+
+### Example Manifest
+
+```json
+{
+  "kind": "language",
+  "id": "my-custom-lang",
+  "version": "1.0.0",
+  "name": "My Custom Language",
+  "description": "Support for MyLang files",
+  "language": {
+    "name": "mylang",
+    "extensions": [".ml", ".mylang"],
+    "grammar_lib": "libmylang.so",
+    "build_system": "mylang-build",
+    "lsp_adapter": "mylang-lsp",
+    "debug_adapter": "mylang-dap"
+  },
+  "payload_files": [
+    "libmylang.so",
+    "queries/highlights.scm"
+  ]
+}
+```
+
+## Installation Process
+
+When you install a signed `.curdl` archive:
+
+### 1. Verification
+
+CURD verifies:
+- Archive extension is `.curdl`
+- Manifest `kind` field is `"language"`
+- All payload file hashes match manifest
+- Ed25519 signature is valid and from a trusted key
+
+### 2. Installation
+
+- Payload is extracted to `.curd/plugins/lang/<package_id>/`
+- Manifest metadata is recorded
+- `.curd/plugins/lang/languages.toml` is regenerated
+
+### 3. Grammar Registration
+
+The grammar registry automatically:
+- Maps file extensions to the new language
+- Loads the native grammar library for parsing
+- Makes the language available to the indexing engine
+
+## Build System Integration
+
+The `language.build_system` field integrates with CURD's build detection:
+
+### Auto-Detection
+
+If your workspace contains files matching the language plugin's extensions, CURD will:
+
+1. Consider the plugin's `build_system` during `curd build` adapter detection
+2. Surface the plugin-derived build system in `curd init` analysis
+3. Auto-select the adapter if it matches a built-in or custom adapter
+
+### Custom Adapter Configuration
+
+Define a matching adapter in `settings.toml`:
+
+```toml
+[build.adapters.mylang-build]
+detect_files = ["mylang.build"]
+steps = [
+  ["mylang-build", "compile"],
+  ["mylang-build", "test"]
+]
+```
+
+Now when CURD detects `.ml` files, it can automatically use `mylang-build`.
+
+## Creating a Language Package
+
+### 1. Write a Tree-sitter Grammar
+
+Reference examples:
+- `examples/tree-sitter-curd/` - CURD's own grammar
+- Tree-sitter documentation: https://tree-sitter.github.io/tree-sitter/
+
+### 2. Compile the Grammar
+
+Use the plugin Makefile template:
+
+```bash
+# From curd-core/src/bin/templates/plugin_makefile.mk
+make
+```
+
+This generates platform-specific shared libraries.
+
+### 3. Create the Manifest
+
+Copy and customize:
+
+```bash
+cp curd-core/templates/lang_plugin.curdl.template.json manifest.json
+```
+
+Fill in:
+- Package metadata (`id`, `version`, `name`, `description`)
+- Language configuration
+- Payload file list with hashes
+
+### 4. Package and Sign
+
+```bash
+cargo run -q -p curd-core --bin curd-plugin-pack -- \
+  --manifest manifest.json \
+  --payload-root payload/ \
+  --out my-lang.curdl \
+  --private-key-file signing.key
+```
+
+### 5. Install
+
+```bash
+# First trust your signing key
+curd plugin-trust add mykey \
+  --pubkey-hex "..." \
+  --kind language
+
+# Then install the package
+curd plugin-language add my-lang.curdl
+```
+
+## CLI Commands
+
+### List Installed Language Packages
+
+```bash
+curd plugin-language list
+```
+
+Alias: `curd plang list`
+
+### Install a Language Package
+
+```bash
+curd plugin-language add path/to/package.curdl
+```
+
+Alias: `curd plang add`
+
+<ParamField path="archive_path" type="PathBuf" required>
+  Path to the signed `.curdl` archive file
+</ParamField>
+
+### Remove a Language Package
+
+```bash
+curd plugin-language remove <package_id>
+```
+
+Alias: `curd plang remove`
+
+<ParamField path="package_id" type="string" required>
+  Installed package identifier (from manifest `id` field)
+</ParamField>
+
+### Global Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## MCP/API Usage
+
+### List Language Packages
+
+```json
+{
+  "tool": "plugin_language",
+  "args": {
+    "action": "list"
+  }
+}
+```
+
+### Add Language Package
+
+```json
+{
+  "tool": "plugin_language",
+  "args": {
+    "action": "add",
+    "archive_path": "/path/to/mylang.curdl"
+  }
+}
+```
+
+### Remove Language Package
+
+```json
+{
+  "tool": "plugin_language",
+  "args": {
+    "action": "remove",
+    "package_id": "my-custom-lang"
+  }
+}
+```
+
+## Example: CURD Language Extension
+
+See the reference implementation:
+
+```
+examples/curd-language-extension/
+├── README.md
+├── manifest.json
+├── payload/
+│   ├── libcurd.so
+│   └── queries/
+└── signing.key
+```
+
+This demonstrates:
+- Complete manifest configuration
+- Grammar compilation and packaging
+- Signature generation
+- Installation and verification
+
+## Troubleshooting
+
+### Signature Verification Failed
+
+Ensure the signing key is trusted:
+
+```bash
+curd plugin-trust list
+```
+
+Add the key if missing:
+
+```bash
+curd plugin-trust add <key_id> \
+  --pubkey-hex "..." \
+  --kind language
+```
+
+### Grammar Not Loading
+
+Check:
+1. Grammar library path in manifest matches actual file
+2. Library is compiled for your platform (`.so`, `.dylib`, or `.dll`)
+3. File extensions don't conflict with existing languages
+
+### Build System Not Detected
+
+Verify:
+1. `build_system` field in manifest matches adapter name in `settings.toml`
+2. Workspace contains files with the declared extensions
+3. Adapter is properly configured with `detect_files` and `steps`
+
+## Related Resources
+
+- [Tree-sitter documentation](https://tree-sitter.github.io/tree-sitter/)
+- [Tree-sitter Grammar Example](/examples/tree-sitter-grammar)
+- [Language Extension Example](/examples/language-extension)
+- [Plugin system overview](/plugins/overview)

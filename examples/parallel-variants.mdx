@@ -1,0 +1,213 @@
+---
+title: Parallel Variant Review
+description: Compare multiple solution variants in isolated environments
+---
+
+The parallel variant review workflow enables you to explore multiple solution approaches simultaneously, compare their outputs, and promote the best option.
+
+## Overview
+
+Variants let CURD act like an agent backend without touching your original workspace during exploration:
+
+- Each variant gets isolated state
+- Reviews are attached to variant outputs
+- Promotion is explicit and controlled
+- Failed experiments don't pollute your workspace
+
+<Note>
+  The codebase contains variant primitives and simulation/promotion paths. This document describes the intended operator workflow rather than a fully polished public UX.
+</Note>
+
+## Use Cases
+
+<CardGroup cols={2}>
+  <Card title="Solution Exploration" icon="lightbulb">
+    Try multiple approaches to the same problem and compare results side-by-side.
+  </Card>
+  
+  <Card title="A/B Testing" icon="flask">
+    Test different implementations with real workloads before choosing one.
+  </Card>
+  
+  <Card title="Risk Mitigation" icon="shield">
+    Experiment with risky changes in isolation without affecting your main codebase.
+  </Card>
+  
+  <Card title="Agent Exploration" icon="robot">
+    Let agents explore multiple solution paths in parallel without workspace conflicts.
+  </Card>
+</CardGroup>
+
+## Conceptual Flow
+
+<Steps>
+  <Step title="Create a plan set">
+    Define the problem space and success criteria for your variants.
+    
+    Each plan set represents a cohesive exploration of solutions to a specific problem.
+  </Step>
+
+  <Step title="Create multiple plan variants">
+    Generate several candidate approaches:
+    
+    - Variant A: Conservative refactoring with minimal changes
+    - Variant B: Aggressive optimization with performance focus
+    - Variant C: Architectural restructuring for maintainability
+    
+    Each variant is an independent plan that will execute in isolation.
+  </Step>
+
+  <Step title="Simulate each variant in isolation">
+    Execute all variants in parallel, each in its own shadow workspace:
+    
+    ```bash
+    # Conceptual - actual UX may differ
+    curd variant simulate --plan-set exploration-1 --variant A
+    curd variant simulate --plan-set exploration-1 --variant B
+    curd variant simulate --plan-set exploration-1 --variant C
+    ```
+    
+    Each simulation:
+    - Creates an isolated shadow workspace
+    - Executes the variant's plan
+    - Captures outputs, diffs, and metrics
+    - Runs verification tests
+  </Step>
+
+  <Step title="Compare outputs and findings">
+    Review the results of each variant:
+    
+    ```bash
+    # Conceptual - actual UX may differ
+    curd variant compare --plan-set exploration-1
+    curd variant review --variant A --variant B --variant C
+    ```
+    
+    Compare:
+    - Semantic diffs from each variant
+    - Test results and integrity checks
+    - Performance metrics
+    - Code quality and maintainability
+  </Step>
+
+  <Step title="Promote the chosen variant">
+    Select the best variant and promote it to your workspace:
+    
+    ```bash
+    # Conceptual - actual UX may differ
+    curd variant promote --plan-set exploration-1 --variant B
+    ```
+    
+    Only the chosen variant's changes are applied to your live workspace.
+  </Step>
+</Steps>
+
+## Why Variants Matter
+
+### Isolation
+
+Each variant maintains completely separate state:
+
+```
+workspace/
+├── .curd/
+│   ├── shadow/
+│   │   ├── variant-A/
+│   │   ├── variant-B/
+│   │   └── variant-C/
+│   └── plans/
+│       ├── variant-A.json
+│       ├── variant-B.json
+│       └── variant-C.json
+└── src/
+    └── ...  # Original files remain untouched
+```
+
+### Safe Exploration
+
+Variants enable risk-free experimentation:
+
+- Failed variants don't corrupt your workspace
+- You can try risky approaches without consequences
+- Roll back by simply not promoting
+- Keep successful variants for future reference
+
+### Agent Orchestration
+
+Variants are designed for agent workflows:
+
+- Multiple agents can explore different solutions in parallel
+- No workspace conflicts or race conditions
+- Human reviews aggregated results and chooses the best
+- Failed agent attempts are automatically isolated
+
+## Next UX Direction
+
+<Warning>
+  The current variant system uses JSON plan artifacts. Future versions will support `.curd` script files that compile into variant-aware plans.
+</Warning>
+
+The longer-term human-facing interface will use named `.curd` scripts:
+
+```curd
+# approach-a.curd
+arg root: path
+arg target: symbol
+
+sequence conservative_refactor {
+  search $target root=$root
+  refactor rename $target "${target}_v2" root=$root
+  test all root=$root
+}
+```
+
+```curd
+# approach-b.curd  
+arg root: path
+arg target: symbol
+
+sequence aggressive_optimize {
+  read $target root=$root
+  edit $target action=optimize root=$root
+  benchmark root=$root
+}
+```
+
+Compile and simulate:
+
+```bash
+curd plan compile approach-a.curd --output variant-a
+curd plan compile approach-b.curd --output variant-b
+curd variant simulate --all
+curd variant compare
+```
+
+## Current Status
+
+<Info>
+  Variant primitives are implemented in `curd-core`. The operator workflow described here represents the intended design rather than the current CLI surface.
+</Info>
+
+Existing infrastructure:
+
+- `transaction.rs`: Shadow workspace management
+- `plan_runtime.rs`: Plan execution engine
+- `graph_audit.rs`: Post-simulation verification
+
+Development needed:
+
+- High-level `variant` CLI commands
+- Comparison and diff aggregation UI
+- `.curd` script compilation to variant plans
+
+## Related Workflows
+
+<CardGroup cols={2}>
+  <Card title="Session Review Loop" icon="rotate" href="/examples/session-review-loop">
+    Basic workflow for single-path mutations
+  </Card>
+  
+  <Card title="Supervised Refactor" icon="users" href="/examples/supervised-refactor">
+    Human-supervised refactoring with verification
+  </Card>
+</CardGroup>

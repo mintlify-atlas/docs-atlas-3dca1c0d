@@ -1,0 +1,332 @@
+---
+title: CLI Adapter
+description: Command-line interface to the CURD control plane
+---
+
+## Overview
+
+The CLI is one of the primary interfaces to the CURD control plane. It provides direct access to all CURD operations through a command-line interface.
+
+## Architecture
+
+Implemented in `curd/src/main.rs`, the CLI:
+
+1. **Parses** arguments using `clap`
+2. **Routes** commands through the shared validation layer
+3. **Executes** via `curd::router` to ensure consistency with MCP/REPL
+4. **Formats** output for terminal display
+
+```rust
+// From curd/src/main.rs
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+```
+
+## Command Structure
+
+The CLI uses a hierarchical subcommand structure:
+
+### Core Operations
+
+<CodeGroup>
+```bash Search
+curd search alpha
+curd search query="Auth" kind="class"
+```
+
+```bash Read
+curd read src/lib.rs::alpha
+curd read src/main.rs
+```
+
+```bash Edit
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+```
+
+```bash Graph
+curd graph src/lib.rs::alpha --direction both --depth 2
+```
+</CodeGroup>
+
+### Workspace Management
+
+<CodeGroup>
+```bash Initialize
+curd init
+```
+
+```bash Status
+curd status
+```
+
+```bash Doctor
+curd doctor .
+```
+</CodeGroup>
+
+### Session Flow
+
+```bash
+# Begin a shadow workspace session
+curd workspace begin
+
+# Make edits
+curd edit src/lib.rs::alpha --code "pub fn alpha() { println!(\"Hello\"); }"
+
+# Review changes
+curd workspace diff
+
+# Commit or rollback
+curd workspace commit
+curd workspace rollback
+```
+
+## CLI Aliases
+
+Many commands have short aliases for convenience:
+
+| Command | Aliases |
+|---------|--------|
+| `search` | `s`, `sch` |
+| `read` | `red` |
+| `edit` | `e`, `edt` |
+| `graph` | `g` |
+| `doctor` | `dct` |
+| `workspace` | `wsp` |
+| `repl` | `rpl` |
+| `test` | `tst` |
+| `build` | `bld`, `b` |
+
+```bash
+# These are equivalent
+curd search alpha
+curd s alpha
+```
+
+## Routing Through Control Plane
+
+All CLI commands route through the shared control plane:
+
+```rust
+// From curd/src/main.rs
+Some(Commands::Search { query, kind, root }) => {
+    let resolved = resolve_workspace_root(root);
+    let ctx = curd_core::EngineContext::new(&resolved.to_string_lossy());
+    
+    // Routes through validation layer
+    let result = curd::router::route_validated_tool_call(
+        "search",
+        &json!({ "query": query, "kind": kind }),
+        &ctx,
+        true
+    ).await;
+}
+```
+
+<Note>
+  The CLI does **not** bypass validation. It uses the same `route_validated_tool_call` as MCP and REPL.
+</Note>
+
+## Heavy Operations
+
+Blocking operations run on `spawn_blocking` to avoid blocking the Tokio runtime:
+
+```rust
+// From curd control plane architecture
+Heavy handlers run on spawn_blocking
+```
+
+This ensures:
+- File I/O doesn't block async tasks
+- Long-running indexing operations don't starve the event loop
+- Multiple CLI commands can run concurrently
+
+## Build Integration
+
+The CLI provides special build integration with the `build` command:
+
+```bash
+# Use CURD build adapter
+curd build --adapter cargo --profile release
+
+# Auto-detect build system
+curd build release
+
+# Show build plan without executing
+curd build --plan
+
+# Custom command
+curd build --command "pixi run dev2"
+```
+
+### Shell Hook
+
+CURD can intercept standard build commands:
+
+```bash
+# Generate shell hook
+eval "$(curd hook zsh)"
+
+# Now these are routed through CURD:
+make
+cargo build
+npm run build
+```
+
+<Tip>
+  The hook checks for `.curd` presence before intercepting, so it only activates in CURD workspaces.
+</Tip>
+
+## Script Execution
+
+The CLI supports `.curd` script workflows:
+
+```bash
+# Check script for conflicts
+curd run check fix_alpha.curd
+
+# Compile to plan artifact
+curd run compile fix_alpha.curd --out .curd/plans/fix.json
+
+# Execute script
+curd workspace begin
+curd run fix_alpha.curd
+curd workspace commit
+```
+
+## Plugin Management
+
+```bash
+# List installed language plugins
+curd plugin-language list
+
+# Add signed plugin
+curd plugin-language add ./my-plugin.curdl
+
+# Manage tool plugins
+curd plugin-tool list
+curd plugin-tool add ./my-tool.curdt
+
+# Trust management
+curd plugin-trust list
+curd plugin-trust add mykey <pubkey-hex> --kind language
+```
+
+## Advanced Features
+
+### Refactoring
+
+```bash
+# Rename symbol
+curd refactor rename src/lib.rs::old_name new_name
+
+# With LSP support
+curd refactor rename src/lib.rs::old_name new_name --lsp rust-analyzer
+```
+
+### Context Linking
+
+```bash
+# Add external repository context
+curd context add ../other-repo --alias shared
+
+# List contexts
+curd context list
+
+# Remove context
+curd context remove shared
+```
+
+### Diagnostics
+
+```bash
+# Full semantic test suite
+curd test all
+
+# Specific test scope
+curd test nodes
+curd test edges
+curd test architecture
+
+# With verbose output
+curd test all --verbose
+```
+
+## Output Formats
+
+Some commands support JSON output:
+
+```bash
+# JSON output for programmatic consumption
+curd build --json
+
+# Human-readable by default
+curd status
+```
+
+## MCP Server Mode
+
+The CLI can start an MCP server:
+
+```bash
+# Start MCP server on stdin/stdout
+curd mcp .
+
+# With workspace root
+curd mcp /path/to/workspace
+```
+
+## Configuration
+
+```bash
+# Show current config
+curd config show
+
+# Set config value
+curd config set index.mode full
+
+# Unset config value
+curd config unset index.mode
+```
+
+## Shell Completions
+
+```bash
+# Generate completions for your shell
+curd completions zsh > ~/.zsh/completions/_curd
+curd completions bash > /etc/bash_completion.d/curd
+curd completions fish > ~/.config/fish/completions/curd.fish
+```
+
+## Error Handling
+
+The CLI preserves structured errors from the control plane:
+
+```bash
+$ curd edit src/lib.rs::alpha --code "invalid" 
+Error: Session required
+
+You must begin a workspace session before editing:
+  curd workspace begin
+```
+
+<Warning>
+  CLI commands respect the same session, profile, and ceiling rules as other interfaces.
+</Warning>
+
+## Best Practices
+
+1. **Always initialize** before use: `curd init`
+2. **Use sessions** for mutations: `workspace begin` → edit → `workspace commit`
+3. **Run doctor** after major changes: `curd doctor .`
+4. **Test impact** before committing: `curd workspace diff`
+5. **Use aliases** for faster iteration: `curd s alpha` vs `curd search alpha`
+
+## See Also
+
+- [REPL Interface](/control-plane/repl) - Interactive shell
+- [MCP Server](/control-plane/mcp-server) - Agent integration
+- [Workspace Transactions](/architecture/transaction-model) - Session model

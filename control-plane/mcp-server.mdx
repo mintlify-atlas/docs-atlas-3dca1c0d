@@ -1,0 +1,474 @@
+---
+title: MCP Server
+description: Model Context Protocol integration for AI agents
+---
+
+## Overview
+
+The MCP (Model Context Protocol) server is CURD's primary interface for AI agents. It exposes CURD's code intelligence capabilities through a standardized JSON-RPC protocol.
+
+<Info>
+  The MCP server implements the [Model Context Protocol 2024-11-05](https://modelcontextprotocol.io/) specification.
+</Info>
+
+## Architecture
+
+Implemented in `curd/src/mcp.rs`, the MCP server:
+
+1. **Runs on stdin/stdout** for universal compatibility
+2. **Routes through validation** like CLI and REPL
+3. **Enforces runtime ceilings** (lite vs full)
+4. **Manages authenticated connections** via Ed25519
+5. **Emits progress notifications** for long-running operations
+
+```rust
+// From curd/src/mcp.rs
+pub struct McpServer {
+    root: String,
+    mode: McpServerMode,
+}
+
+pub enum McpServerMode {
+    Lite,  // Restricted tool set
+    Full,  // All capabilities
+}
+```
+
+## Starting the Server
+
+```bash
+# Start MCP server in current directory
+curd mcp .
+
+# With specific workspace root
+curd mcp /path/to/workspace
+
+# Set runtime mode via environment
+CURD_MODE=lite curd mcp .
+```
+
+### Docker Container
+
+```bash
+docker run -it --rm -v $(pwd):/workspace aerospeedsta/curd:latest
+```
+
+## Runtime Modes
+
+### Lite Mode
+
+Restricted to core code intelligence tools:
+
+- `search` - Symbol and text search
+- `read` - File and symbol reading
+- `edit` - AST-aware editing
+- `graph` - Dependency graph traversal
+- `workspace` - Session management
+
+```bash
+CURD_MODE=lite curd mcp .
+```
+
+<Tip>
+  Use **lite mode** for untrusted agents or high-security environments.
+</Tip>
+
+### Full Mode
+
+All capabilities enabled, including:
+
+- All lite mode tools
+- `shell` - Sandboxed command execution
+- `debug` - DAP debugging sessions
+- `lsp` - Language server diagnostics
+- `refactor` - Advanced refactoring
+- Plugin system access
+- Plan execution
+
+```bash
+CURD_MODE=full curd mcp .
+```
+
+## Tool Surface
+
+The MCP server exposes 40+ tools. Key categories:
+
+### Code Intelligence
+
+<CardGroup cols={2}>
+  <Card title="search" icon="magnifying-glass">
+    Instant SQLite-backed symbol search
+    - BM25/FTS ranked retrieval
+    - Symbol, text, and tiered modes
+    - ~10ms on 200k+ file repos
+  </Card>
+  
+  <Card title="read" icon="book">
+    AST-aware file/symbol reading
+    - Exact boundary detection
+    - Outline vs full source
+    - Multi-URI batch reading
+  </Card>
+  
+  <Card title="edit" icon="pen">
+    Transactional editing engine
+    - Shadow workspace isolation
+    - Zero syntax errors guaranteed
+    - Automatic conflict detection
+  </Card>
+  
+  <Card title="graph" icon="diagram-project">
+    Universal semantic linker
+    - O(1) blast radius analysis
+    - Cross-language boundaries
+    - Caller/callee traversal
+  </Card>
+</CardGroup>
+
+### Workspace Management
+
+```json
+{
+  "name": "workspace",
+  "description": "Manage workspace state and transactions",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["begin", "status", "diff", "commit", "rollback"]
+      }
+    }
+  }
+}
+```
+
+### Execution
+
+<CardGroup cols={2}>
+  <Card title="shell" icon="terminal">
+    Sandboxed command execution
+    - `bwrap` on Linux
+    - macOS sandbox
+    - Docker fallback
+    - Background task support
+  </Card>
+  
+  <Card title="execute_dsl" icon="code">
+    DSL node execution
+    - Variable interpolation
+    - Atomic blocks
+    - Session gating
+  </Card>
+  
+  <Card title="execute_plan" icon="sitemap">
+    DAG plan execution
+    - Dependency resolution
+    - Checkpoint support
+    - Result compaction
+  </Card>
+  
+  <Card title="debug" icon="bug">
+    DAP debugging sessions
+    - Multi-language support
+    - Semantic tracebacks
+    - Snippet execution
+  </Card>
+</CardGroup>
+
+## Authentication
+
+The MCP server supports cryptographic authentication via Ed25519:
+
+### Connection Flow
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant MCP
+    participant CURD
+    
+    Agent->>MCP: connection_open(pubkey_hex)
+    MCP->>Agent: {nonce}
+    Agent->>Agent: sign(nonce)
+    Agent->>MCP: connection_verify(pubkey_hex, signature_hex)
+    MCP->>CURD: Verify signature
+    CURD->>MCP: {connection_token}
+    MCP->>Agent: {connection_token}
+```
+
+### Example
+
+```json
+// Step 1: Request challenge
+{
+  "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "connection_open",
+    "arguments": {
+      "pubkey_hex": "<your-ed25519-pubkey>"
+    }
+  }
+}
+
+// Response: {"nonce": "abc123..."}
+
+// Step 2: Verify with signature
+{
+  "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "connection_verify",
+    "arguments": {
+      "pubkey_hex": "<your-ed25519-pubkey>",
+      "signature_hex": "<signed-nonce>"
+    }
+  }
+}
+
+// Response: {"connection_token": "def456..."}
+```
+
+<Note>
+  Store the `connection_token` and pass it to mutation operations.
+</Note>
+
+## Session Model
+
+Mutations require an active shadow workspace session:
+
+```json
+// 1. Open connection (if needed)
+{"name": "connection_open", "arguments": {...}}
+{"name": "connection_verify", "arguments": {...}}
+
+// 2. Begin workspace session
+{
+  "name": "workspace",
+  "arguments": {"action": "begin"}
+}
+
+// 3. Perform mutations
+{
+  "name": "edit",
+  "arguments": {
+    "uri": "src/lib.rs::alpha",
+    "code": "pub fn alpha() {}",
+    "adaptation_justification": "Fix signature"
+  }
+}
+
+// 4. Verify impact
+{"name": "verify_impact", "arguments": {}}
+
+// 5. Commit or rollback
+{
+  "name": "workspace",
+  "arguments": {"action": "commit"}
+}
+```
+
+<Warning>
+  Attempting mutations without a session will fail with `session_required` error.
+</Warning>
+
+## Progress Notifications
+
+The MCP server emits notifications for long-running operations:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "notifications/progress",
+  "params": {
+    "event_id": "abc123",
+    "phase": "indexing",
+    "processed_files": 1250,
+    "total_files": 5000,
+    "percent": 25.0,
+    "duration_ms": 450
+  }
+}
+```
+
+### Notification Types
+
+- **indexing** - File indexing progress
+- **indexing_stats** - Final indexing statistics
+- **stall_detected** - Indexing stall warning
+- **system_event** - Generic system events
+
+## Validation
+
+All tool calls are validated before execution:
+
+```rust
+// From curd/src/validation.rs
+pub fn validate_tool_call(
+    ctx: &EngineContext,
+    name: &str,
+    params: &Value,
+    is_nested: bool
+) -> Result<(), Value>
+```
+
+Validation checks:
+
+1. **Runtime ceiling** - Is tool allowed in current mode?
+2. **Profile capability** - Does active profile permit this tool?
+3. **Session requirement** - Does mutation require active session?
+4. **Policy enforcement** - Do policies allow this operation?
+
+<Tip>
+  Structured validation errors include:
+  - `code` - Error code (-32601, -32000, etc.)
+  - `message` - Human-readable description
+  - `details` - Additional context
+</Tip>
+
+## Plugin Integration
+
+The MCP server dynamically exposes installed plugins:
+
+### Tool Plugins (.curdt)
+
+```json
+{
+  "name": "my_custom_tool",
+  "description": "Installed signed tool plugin",
+  "inputSchema": {...},
+  "x-curd": {
+    "source": "tool_plugin",
+    "package_id": "my-tool-v1",
+    "agent_usage": "Use for X",
+    "review_guidance": "Check Y"
+  }
+}
+```
+
+### Language Plugins (.curdl)
+
+Extend parsing and language support:
+
+```bash
+curd plugin-language add ./swift-plugin.curdl
+```
+
+### Tool Groups (Adopted MCP)
+
+Adopt external MCP servers as CURD tool groups:
+
+```json
+{
+  "name": "external_tool",
+  "description": "Adopted MCP tool from group 'my-group'",
+  "x-curd": {
+    "source": "tool_group",
+    "group_id": "my-group",
+    "group_source": "external_mcp"
+  }
+}
+```
+
+## Error Handling
+
+Errors follow JSON-RPC 2.0 format:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": -32000,
+    "message": "Session required",
+    "details": {
+      "required_action": "workspace begin",
+      "reason": "Mutation attempted outside session"
+    }
+  }
+}
+```
+
+### Common Error Codes
+
+| Code | Meaning |
+|------|--------|
+| `-32601` | Method not found |
+| `-32602` | Invalid params |
+| `-32000` | Server error (generic) |
+| `-32001` | Ceiling denied |
+| `-32002` | Profile denied |
+| `-32003` | Session required |
+| `-32004` | Policy denied |
+
+## Freeze Hook
+
+When the MCP server receives EOF (connection closed), it:
+
+1. **Saves connection state** for all authenticated connections
+2. **Persists session state** to `.curd/sessions/<pubkey>/`
+3. **Allows resume** on next connection
+
+```rust
+// From curd/src/mcp.rs
+if let Some(ctx) = shared_ctx {
+    log::info!("EOF detected. Triggering freeze hook...");
+    // Freeze sessions for all connections
+}
+```
+
+<Note>
+  This enables stateful agent sessions across disconnects.
+</Note>
+
+## Performance
+
+The MCP server is optimized for low latency:
+
+- **Dedicated writer task** - Ensures synchronized stdout access
+- **Parallel request handling** - Concurrent tool execution
+- **Spawn blocking** - Heavy operations don't block event loop
+- **Connection pooling** - Reuse authentication state
+
+## Configuration
+
+MCP behavior is governed by:
+
+### Environment Variables
+
+- `CURD_MODE` - Runtime ceiling (lite/full)
+- `CURD_ALLOW_BENCHMARK` - Enable benchmark tool
+
+### Workspace Settings
+
+```toml
+# .curd/settings.toml
+[profiles.default]
+tools.exec = true
+tools.read = true
+tools.write = true
+
+[policy.exec]
+allow_background = true
+timeout_secs = 300
+```
+
+## Agent Integration
+
+Recommended flow for AI agents:
+
+1. **Initialize**: Send `initialize` request
+2. **List tools**: Call `tools/list` to discover capabilities
+3. **Authenticate**: Use `connection_open` → `connection_verify`
+4. **Explore**: Use `search`, `graph`, `read` freely
+5. **Plan**: Use `simulate` for dry-run validation
+6. **Execute**: Open session → mutate → verify → commit
+7. **Monitor**: Subscribe to progress notifications
+
+## See Also
+
+- [Control Plane Overview](/control-plane/overview) - Architecture
+- [CLI Adapter](/control-plane/cli) - Command-line interface
+- [REPL](/control-plane/repl) - Interactive shell
+- [Transaction Model](/architecture/transaction-model) - Session details

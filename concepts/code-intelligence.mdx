@@ -1,0 +1,365 @@
+---
+title: 'Code Intelligence'
+description: 'Search, graph, and read engines for structural code understanding'
+---
+
+## Overview
+
+CURD's code intelligence layer provides **structural understanding** of your codebase, not just textual search. It combines three complementary engines:
+
+<CardGroup cols={3}>
+  <Card title="Search Engine" icon="magnifying-glass">
+    BM25/FTS ranked retrieval with Tree-sitter parsing
+  </Card>
+  <Card title="Graph Engine" icon="diagram-project">
+    Dependency and call graph analysis
+  </Card>
+  <Card title="Read Engine" icon="book-open">
+    URI-based symbol and file reads
+  </Card>
+</CardGroup>
+
+## Search Engine
+
+The search engine is your primary entry point into a codebase.
+
+### Architecture
+
+```rust
+// From curd-core/src/search.rs
+pub struct SearchEngine {
+    pub workspace_root: PathBuf,
+    pub config_override: Option<CurdConfig>,
+    pub registry: crate::registry::GrammarRegistry,
+    pub compute_backend: Arc<OnceLock<Option<Arc<ComputeBackend>>>>,
+}
+```
+
+### Features
+
+<Steps>
+  <Step title="BM25/FTS Ranking">
+    Uses **BM25 (Best Match 25)** and **Full-Text Search** for ranked retrieval, not just grep-style matching.
+    
+    This means you get the most relevant symbols first, not just alphabetical results.
+  </Step>
+  
+  <Step title="Tree-sitter Parsing">
+    Parses source files with Tree-sitter grammars for semantic understanding.
+    
+    ```rust
+    // Detects symbols structurally
+    pub struct Symbol {
+        pub id: String,
+        pub name: String,
+        pub kind: SymbolKind,  // Function, Class, Method, etc.
+        pub file_path: String,
+        pub start_line: usize,
+        pub end_line: usize,
+        pub role: SymbolRole,  // Definition, Reference, Stub
+    }
+    ```
+  </Step>
+  
+  <Step title="Incremental Indexing">
+    Caches parsed symbols and only re-indexes changed files.
+    
+    Index stats tracked in `curd-core/src/search.rs:68-109` include:
+    - Cache hit/miss rates
+    - Parse failure diagnostics
+    - Large file handling policies
+  </Step>
+</Steps>
+
+### Usage Examples
+
+<CodeGroup>
+```bash CLI
+# Basic symbol search
+curd search alpha
+
+# Search within shadow workspace
+curd workspace begin
+curd search beta  # Searches shadow copy
+```
+
+```bash Filtered Search
+# Language-specific search
+curd search "validate" --lang rust
+
+# File pattern filter
+curd search "auth" --files "src/**/*.rs"
+```
+</CodeGroup>
+
+### Search Workflow
+
+```mermaid
+flowchart LR
+    A[Query] --> B[Scan Workspace]
+    B --> C[Tree-sitter Parse]
+    C --> D[Extract Symbols]
+    D --> E[BM25 Ranking]
+    E --> F[Return Results]
+```
+
+<Note>
+  The search engine respects `.gitignore` and excludes common build directories like `target/`, `node_modules/`, and `.git/`.
+</Note>
+
+## Graph Engine
+
+The graph engine models dependencies and call relationships between symbols.
+
+### Architecture
+
+```rust
+// From curd-core/src/graph.rs
+pub struct DependencyGraph {
+    pub outgoing: HashMap<String, HashSet<String>>,
+    pub incoming: HashMap<String, HashSet<String>>,
+    pub edge_kinds: Vec<(String, String, String)>,
+    pub edge_metadata: HashMap<String, EdgeMetadata>,
+    pub alias_nodes: HashSet<String>,
+    pub merkle_root: Option<String>,
+}
+```
+
+### Edge Types
+
+The graph engine tracks multiple relationship types:
+
+<Accordion title="Call Relationships">
+  Functions calling other functions.
+  
+  ```rust
+  // Detected edges:
+  // foo -> bar (calls)
+  pub fn foo() {
+      bar();
+  }
+  
+  pub fn bar() {}
+  ```
+</Accordion>
+
+<Accordion title="Import/Usage Relationships">
+  Modules importing from other modules.
+  
+  ```rust
+  // Edge: main -> auth (imports)
+  use crate::auth::validate;
+  ```
+</Accordion>
+
+<Accordion title="Containment Relationships">
+  Classes containing methods, modules containing functions.
+  
+  ```rust
+  // Edge: User -> validate (contains)
+  impl User {
+      pub fn validate(&self) -> bool { true }
+  }
+  ```
+</Accordion>
+
+### Graph Traversal
+
+<CodeGroup>
+```bash Upstream Dependencies
+# "What does this depend on?"
+curd graph src/lib.rs::alpha --direction up --depth 2
+```
+
+```bash Downstream Dependents
+# "What depends on this?"
+curd graph src/lib.rs::alpha --direction down --depth 2
+```
+
+```bash Impact Analysis
+# "What's in the neighborhood?"
+curd graph src/lib.rs::alpha --direction both --depth 3
+```
+</CodeGroup>
+
+### Integrity Metrics
+
+The graph engine computes structural health metrics:
+
+```rust
+// From curd-core/src/graph.rs:51-58
+pub struct GraphIntegrityReport {
+    pub cohesion_ratio: f64,
+    pub total_stubs: usize,
+    pub resolved_stubs: usize,
+    pub symbol_density: f64,
+    pub confidence_distribution: HashMap<String, usize>,
+    pub cycles: Vec<Vec<String>>,
+}
+```
+
+<Warning>
+  Large codebases can have deep graphs. Use `--depth` limits to avoid expensive traversals.
+</Warning>
+
+## Read Engine
+
+The read engine fetches source code for specific symbols or files using a **URI-based addressing scheme**.
+
+### Architecture
+
+```rust
+// From curd-core/src/read.rs
+pub struct ReadEngine {
+    pub workspace_root: PathBuf,
+}
+
+impl ReadEngine {
+    pub fn read(
+        &self,
+        uris: Vec<String>,
+        verbosity: u8,
+        shadow_root: Option<&Path>,
+    ) -> Result<Vec<Value>>
+}
+```
+
+### URI Format
+
+CURD uses a hierarchical URI scheme:
+
+<CodeGroup>
+```text File-Level Read
+file/path.rs
+```
+
+```text Symbol Read
+file/path.rs::function_name
+```
+
+```text Line-Specific Read
+file/path.rs::function_name::42
+```
+
+```text Context-Linked Read
+@alias::file/path.rs::symbol
+```
+</CodeGroup>
+
+### Verbosity Levels
+
+<Steps>
+  <Step title="Level 0 - Symbol Only">
+    Returns just the symbol definition.
+  </Step>
+  
+  <Step title="Level 1 - With Context">
+    Includes surrounding lines for context.
+  </Step>
+  
+  <Step title="Level 2 - Full Details">
+    Adds metadata, dependencies, and graph neighbors.
+  </Step>
+</Steps>
+
+### Usage Examples
+
+<CodeGroup>
+```bash Basic Read
+# Read a function
+curd read src/lib.rs::alpha
+
+# Read multiple symbols
+curd read src/lib.rs::alpha src/lib.rs::beta
+```
+
+```bash Shadow Workspace Read
+# Read from shadow workspace during session
+curd workspace begin
+curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+curd read src/lib.rs::alpha  # Reads modified version
+```
+
+```bash Contextual Read
+# Read with surrounding context
+curd read src/lib.rs::alpha --verbosity 2
+```
+</CodeGroup>
+
+### Read Flow
+
+```mermaid
+flowchart TD
+    A[URI Input] --> B{Has Shadow Root?}
+    B -->|Yes| C[Read from Shadow]
+    B -->|No| D[Read from Workspace]
+    C --> E[Parse Symbol]
+    D --> E
+    E --> F[Apply Verbosity]
+    F --> G[Return Result]
+```
+
+## Working Together
+
+The three engines form a cohesive workflow:
+
+<Steps>
+  <Step title="Search to Discover">
+    Use `search` to find symbols of interest.
+    
+    ```bash
+    curd search "authentication"
+    # Returns: src/auth.rs::validate, src/auth.rs::verify, ...
+    ```
+  </Step>
+  
+  <Step title="Graph to Understand Impact">
+    Use `graph` to see what depends on it.
+    
+    ```bash
+    curd graph src/auth.rs::validate --direction both --depth 2
+    # Shows callers and callees
+    ```
+  </Step>
+  
+  <Step title="Read to Inspect Code">
+    Use `read` to get the actual implementation.
+    
+    ```bash
+    curd read src/auth.rs::validate
+    # Returns the full function body
+    ```
+  </Step>
+</Steps>
+
+## Performance Considerations
+
+<CardGroup cols={2}>
+  <Card title="Parallel Indexing" icon="bolt">
+    Uses Rayon for parallel file processing during indexing.
+  </Card>
+  <Card title="Caching" icon="database">
+    Stores parsed symbols in `.curd/storage/` to avoid re-parsing.
+  </Card>
+  <Card title="Large File Policies" icon="file-lines">
+    Configurable strategies for files > 512KB (skeleton parse, skip, or full parse).
+  </Card>
+  <Card title="GPU Acceleration" icon="microchip">
+    Optional GPU compute backend for large-scale analysis (experimental).
+  </Card>
+</CardGroup>
+
+<Note>
+  The search engine limits file size to 512KB by default. Configure `MAX_FILE_SIZE` in `settings.toml` to adjust.
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Workspace Sessions" icon="folder-tree" href="/concepts/workspace-sessions">
+    Learn how to safely mutate code with transactional sessions
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Try the code intelligence tools hands-on
+  </Card>
+</CardGroup>

@@ -1,0 +1,335 @@
+---
+title: Language Extension (.curdl)
+description: Package Tree-sitter grammars as signed CURD language extensions
+---
+
+Language extensions allow you to add support for new programming languages to CURD. They package Tree-sitter grammars, symbol queries, and metadata into signed `.curdl` archives.
+
+## Overview
+
+A `.curdl` (CURD Language) extension contains:
+
+- Compiled Tree-sitter grammar shared library
+- Symbol query files for code intelligence
+- Manifest with metadata and signatures
+- Optional LSP and build system adapters
+
+<Info>
+  This example shows how to package the CURD language itself as a reference for third-party extension authors.
+</Info>
+
+## Use Cases
+
+<CardGroup cols={2}>
+  <Card title="New Language Support" icon="code">
+    Add CURD's code intelligence to languages not supported out-of-the-box.
+  </Card>
+  
+  <Card title="Custom DSLs" icon="language">
+    Create first-class support for domain-specific languages in your organization.
+  </Card>
+  
+  <Card title="Grammar Experiments" icon="flask">
+    Test experimental grammar features without modifying CURD core.
+  </Card>
+  
+  <Card title="Improved Queries" icon="magnifying-glass">
+    Enhance symbol extraction for existing languages with better queries.
+  </Card>
+</CardGroup>
+
+## Package Structure
+
+A `.curdl` package contains:
+
+```
+payload/
+├── lib/
+│   └── tree-sitter-curd.dylib    # Compiled grammar
+└── queries/
+    └── curd.scm                   # Symbol queries
+```
+
+The manifest defines:
+
+- Package metadata and version
+- File inventory with hashes
+- Language configuration
+- Cryptographic signature
+
+## Manifest Template
+
+The `manifest.template.json` shows the complete structure:
+
+```json
+{
+  "manifest": {
+    "schema_version": 1,
+    "package_id": "curd-language-reference",
+    "version": "0.1.0",
+    "kind": "language",
+    "signer_pubkey_hex": "REPLACE_WITH_ED25519_PUBKEY_HEX",
+    "description": "Reference CURD language extension package",
+    "files": [
+      {
+        "path": "lib/tree-sitter-curd.dylib",
+        "sha256": "REPLACE_WITH_SHA256",
+        "size": 123456,
+        "executable": false
+      },
+      {
+        "path": "queries/curd.scm",
+        "sha256": "REPLACE_WITH_SHA256",
+        "size": 512,
+        "executable": false
+      }
+    ],
+    "tool": null,
+    "language": {
+      "language_id": "curd",
+      "extensions": ["curd"],
+      "grammar_library_path": "lib/tree-sitter-curd.dylib",
+      "grammar_symbol": "tree_sitter_curd",
+      "query_path": "queries/curd.scm",
+      "build_system": null,
+      "lsp_adapter": "curd-lsp",
+      "debug_adapter": null
+    }
+  },
+  "payload_files": [
+    {
+      "path": "lib/tree-sitter-curd.dylib",
+      "content_b64": "REPLACE_WITH_BASE64_PAYLOAD",
+      "executable": false
+    },
+    {
+      "path": "queries/curd.scm",
+      "content_b64": "REPLACE_WITH_BASE64_QUERY",
+      "executable": false
+    }
+  ],
+  "signature_hex": "REPLACE_WITH_SIGNATURE_OVER_MANIFEST_JSON"
+}
+```
+
+## Language Configuration
+
+The `language` section defines how CURD uses the grammar:
+
+<ResponseField name="language_id" type="string" required>
+  Unique identifier for the language (e.g., `"curd"`, `"python"`, `"rust"`)
+</ResponseField>
+
+<ResponseField name="extensions" type="array" required>
+  File extensions this language handles (e.g., `["curd"]`, `["py"]`)
+</ResponseField>
+
+<ResponseField name="grammar_library_path" type="string" required>
+  Path to the compiled Tree-sitter shared library within the package
+</ResponseField>
+
+<ResponseField name="grammar_symbol" type="string" required>
+  C symbol name of the parser function (e.g., `tree_sitter_curd`)
+</ResponseField>
+
+<ResponseField name="query_path" type="string" required>
+  Path to the symbol query file that extracts code intelligence
+</ResponseField>
+
+<ResponseField name="build_system" type="string" optional>
+  Build system identifier (e.g., `"cargo"`, `"npm"`, `"make"`)
+</ResponseField>
+
+<ResponseField name="lsp_adapter" type="string" optional>
+  Language server adapter for IDE features
+</ResponseField>
+
+<ResponseField name="debug_adapter" type="string" optional>
+  Debug adapter protocol (DAP) adapter name
+</ResponseField>
+
+## Authoring Workflow
+
+<Steps>
+  <Step title="Build the grammar shared library">
+    Start with a Tree-sitter grammar (see [Tree-sitter Grammar Reference](/examples/tree-sitter-grammar)):
+    
+    ```bash
+    cd tree-sitter-curd
+    npm install
+    npm run generate
+    
+    # macOS
+    clang -shared -o libtree-sitter-curd.dylib src/parser.c -I src
+    
+    # Linux  
+    gcc -shared -fPIC -o libtree-sitter-curd.so src/parser.c -I src
+    ```
+  </Step>
+  
+  <Step title="Prepare the payload">
+    Create the payload directory structure:
+    
+    ```bash
+    mkdir -p payload/lib payload/queries
+    cp libtree-sitter-curd.dylib payload/lib/
+    cp queries/curd.scm payload/queries/
+    ```
+  </Step>
+  
+  <Step title="Fill out the manifest template">
+    Update `manifest.template.json` with:
+    
+    - Your package ID and version
+    - Correct file paths and sizes
+    - SHA256 hashes of payload files
+    - Language configuration
+    - Your signing public key
+    
+    Calculate file hashes:
+    ```bash
+    shasum -a 256 payload/lib/tree-sitter-curd.dylib
+    shasum -a 256 payload/queries/curd.scm
+    ```
+  </Step>
+  
+  <Step title="Package and sign">
+    Use `curd-plugin-pack` to create the signed archive:
+    
+    ```bash
+    curd-plugin-pack \
+      --manifest manifest.template.json \
+      --payload payload/ \
+      --output curd-language-reference.curdl \
+      --sign-key ~/.curd/signing-key.pem
+    ```
+    
+    This creates a cryptographically signed package.
+  </Step>
+  
+  <Step title="Add trust for the signing key">
+    Users must trust your signing key before installing:
+    
+    ```bash
+    curd plugin trust add \
+      --pubkey-hex YOUR_ED25519_PUBKEY_HEX \
+      --label "CURD Language Reference"
+    ```
+  </Step>
+  
+  <Step title="Install the extension">
+    Install the `.curdl` archive:
+    
+    ```bash
+    curd plugin add curd-language-reference.curdl
+    ```
+    
+    CURD will:
+    - Verify the signature
+    - Validate file hashes
+    - Extract payload to plugin directory
+    - Register the language
+  </Step>
+</Steps>
+
+## Building with Makefile
+
+The example includes a reference Makefile:
+
+```makefile
+TREE_SITTER_DIR ?= ../tree-sitter-curd
+PAYLOAD_DIR ?= payload
+
+all: payload
+
+payload:
+	mkdir -p $(PAYLOAD_DIR)/lib
+	mkdir -p $(PAYLOAD_DIR)/queries
+	cp $(TREE_SITTER_DIR)/queries/curd.scm $(PAYLOAD_DIR)/queries/curd.scm
+	@echo "Place the compiled tree-sitter-curd shared library into $(PAYLOAD_DIR)/lib/"
+
+clean:
+	rm -rf $(PAYLOAD_DIR)
+```
+
+Usage:
+
+```bash
+make payload
+# Then manually copy the compiled .dylib/.so
+make clean  # To start over
+```
+
+## Security and Trust
+
+<Warning>
+  Language extensions execute native code in CURD's process. Only install extensions from trusted sources.
+</Warning>
+
+Security measures:
+
+1. **Cryptographic signatures**: Every `.curdl` package is signed with Ed25519
+2. **Trust management**: Users explicitly trust signing keys
+3. **File integrity**: SHA256 hashes verified on installation
+4. **Sandboxing**: Grammars run in Tree-sitter's sandboxed parser
+
+Best practices:
+
+- Use a dedicated signing key for your extensions
+- Publish your public key through trusted channels
+- Document what your extension does and why
+- Version your packages and maintain changelog
+
+## Distribution
+
+Options for distributing your `.curdl` extension:
+
+<AccordionGroup>
+  <Accordion title="GitHub Releases">
+    Publish signed `.curdl` files as GitHub release artifacts. Users can verify signatures against your published public key.
+  </Accordion>
+  
+  <Accordion title="Package Registry">
+    Host on a package registry (npm, crates.io, etc.) if you're building language support for that ecosystem.
+  </Accordion>
+  
+  <Accordion title="Direct Distribution">
+    Share `.curdl` files directly with your team. Useful for internal DSLs and proprietary language support.
+  </Accordion>
+  
+  <Accordion title="Plugin Marketplace">
+    Future CURD versions may include a curated marketplace for verified extensions.
+  </Accordion>
+</AccordionGroup>
+
+## Notes on LSP and Build System
+
+The manifest includes optional fields for IDE integration:
+
+```json
+"lsp_adapter": "curd-lsp",
+"build_system": null
+```
+
+These are **illustrative metadata** in the current example:
+
+- `build_system`: Not needed for `.curd` script files (no compilation step)
+- `lsp_adapter`: Shows how to reference a language server, but this example doesn't ship a complete LSP implementation
+
+For production language extensions:
+
+- Implement an LSP adapter for IDE features (completion, diagnostics, hover)
+- Specify `build_system` if files need compilation before execution
+- Consider bundling the LSP server in your package
+
+## Related Documentation
+
+<CardGroup cols={2}>
+  <Card title="Tree-sitter Grammar" icon="code-branch" href="/examples/tree-sitter-grammar">
+    Build the grammar that powers your language extension
+  </Card>
+  
+  <Card title="Native Tool Extension" icon="wrench" href="/examples/native-tool-extension">
+    Package custom tools as `.curdt` extensions
+  </Card>
+</CardGroup>

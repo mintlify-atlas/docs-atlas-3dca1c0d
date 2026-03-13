@@ -1,0 +1,883 @@
+---
+title: Agent Integration
+description: Integrate CURD with agents via MCP server, control plane interfaces, profile selection, and session management
+---
+
+CURD is designed to be a control plane for both human developers and AI agents. This guide covers how to integrate CURD with agent systems, select appropriate profiles, and maintain safe, governed workflows.
+
+## Architecture Overview
+
+CURD exposes **one control plane** with **multiple adapters**:
+
+```mermaid
+graph TB
+    A[CLI] --> E[Control Plane]
+    B[REPL] --> E
+    C[MCP Server] --> E
+    D[Node/Python Bindings] --> E
+    F[CURD-CODEX] --> E
+    G[CURD-GPUI] --> E
+    
+    E --> H[Validation]
+    H --> I[curd-core]
+    
+    I --> J[SearchEngine]
+    I --> K[EditEngine]
+    I --> L[GraphEngine]
+    I --> M[WorkspaceEngine]
+    I --> N[PlanRuntime]
+```
+
+<Note>
+All interfaces route through the same validation and routing layer. No interface gets privileged access or can bypass safety mechanisms.
+</Note>
+
+## Core Rule
+
+All interfaces must route through the same control plane.
+
+That means:
+- CLI
+- REPL
+- MCP
+- CURD-CODEX
+- CURD-GPUI
+- App-specific agent shells
+
+**Must NOT**:
+- Call `curd-core` business logic directly to skip validation
+- Bypass runtime ceiling checks
+- Bypass profile/capability checks
+- Mutate the workspace outside a session
+- Invent their own permission model
+
+<Warning>
+Attempting to bypass the control plane will break safety guarantees and governance boundaries.
+</Warning>
+
+## MCP Server Integration
+
+CURD implements the [Model Context Protocol](https://modelcontextprotocol.io/) for agent integration.
+
+### Starting the MCP Server
+
+<Steps>
+
+<Step title="Start the server">
+
+```bash
+curd mcp --root /path/to/workspace
+```
+
+The server listens on stdio and implements the MCP JSON-RPC protocol.
+
+</Step>
+
+<Step title="Configure your agent">
+
+For Claude Desktop, add to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "curd": {
+      "command": "/path/to/curd",
+      "args": ["mcp", "--root", "/path/to/workspace"]
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Verify connection">
+
+The agent should now see CURD tools available:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "tools/list",
+  "id": 1
+}
+```
+
+</Step>
+
+</Steps>
+
+### Available MCP Tools
+
+<CodeGroup>
+
+```json tools/list Request
+{
+  "jsonrpc": "2.0",
+  "method": "tools/list",
+  "id": 1
+}
+```
+
+```json tools/list Response
+{
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "name": "search",
+        "description": "Symbol-aware search",
+        "capability": "lookup",
+        "available_in_lite": true,
+        "requires_session": false
+      },
+      {
+        "name": "edit",
+        "description": "Modify code",
+        "capability": "change.apply",
+        "available_in_lite": true,
+        "requires_session": true
+      },
+      {
+        "name": "workspace",
+        "description": "Manage workspace sessions",
+        "capability": "session.begin",
+        "available_in_lite": false,
+        "requires_session": false
+      }
+    ]
+  },
+  "id": 1
+}
+```
+
+</CodeGroup>
+
+<Tip>
+Always query `tools/list` first to understand what's available in the current runtime ceiling and profile.
+</Tip>
+
+### MCP Tool Call Example
+
+<CodeGroup>
+
+```json Search Request
+{
+  "jsonrpc": "2.0",
+  "method": "tools/call",
+  "params": {
+    "name": "search",
+    "arguments": {
+      "query": "validate"
+    }
+  },
+  "id": 2
+}
+```
+
+```json Search Response
+{
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Found 3 matches:\n1. src/auth.rs::validate (score: 0.95)\n2. src/api.rs::validate_token (score: 0.82)\n3. tests/auth_tests.rs::test_validate (score: 0.71)"
+      }
+    ]
+  },
+  "id": 2
+}
+```
+
+</CodeGroup>
+
+## Control Plane Interfaces
+
+The control plane provides a consistent flow for all interfaces:
+
+<Steps>
+
+<Step title="Interface adapter">
+CLI, REPL, MCP, or app-specific adapter receives the request.
+</Step>
+
+<Step title="Validation and normalization">
+Request is validated against:
+- Runtime ceiling
+- Profile capabilities
+- Session requirements
+- Policy rules
+</Step>
+
+<Step title="Canonical operation routing">
+Validated request is routed to the appropriate engine.
+</Step>
+
+<Step title="curd-core execution">
+Business logic executes in the core library.
+</Step>
+
+<Step title="Structured result">
+Result, telemetry, and history are returned in structured format.
+</Step>
+
+</Steps>
+
+## Profile Selection
+
+Profiles define what an agent can do. They're configured in `settings.toml`.
+
+### Example Profiles
+
+<CodeGroup>
+
+```toml Assist Profile
+[profiles.assist]
+role = "assist_agent"
+capabilities = ["lookup", "read"]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+```toml Supervised Profile
+[profiles.supervised]
+role = "supervised_agent"
+capabilities = [
+  "lookup",
+  "traverse",
+  "read",
+  "change.apply",
+  "session.begin",
+  "session.verify",
+  "exec.task",
+  "plan.execute",
+  "review.run"
+]
+session_required_for_change = true
+promotion = "approval_required"
+```
+
+```toml Autonomous Profile
+[profiles.autonomous]
+role = "autonomous_agent"
+capabilities = [
+  "lookup",
+  "traverse",
+  "read",
+  "change.apply",
+  "change.refactor",
+  "session.begin",
+  "session.commit",
+  "exec.task",
+  "exec.command",
+  "plan.execute",
+  "review.run"
+]
+session_required_for_change = true
+promotion = "automatic"
+```
+
+</CodeGroup>
+
+### Capability Atoms
+
+CURD maps tool calls onto capability atoms:
+
+| Tool | Capability | Description |
+|------|------------|-------------|
+| `search` | `lookup` | Symbol search |
+| `graph` | `traverse` | Dependency traversal |
+| `read` | `read` | Read source code |
+| `edit` | `change.apply` | Modify code |
+| `refactor` | `change.refactor` | Structural refactoring |
+| `workspace` | `session.begin` | Start session |
+| `build` | `exec.task` or `exec.command` | Execute builds/tests |
+| `execute_plan` | `plan.execute` | Run plan artifacts |
+
+### Selecting a Profile
+
+In `.curd` scripts:
+
+```curd
+use profile supervised
+```
+
+Via MCP:
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "begin",
+      "profile": "supervised"
+    }
+  }
+}
+```
+
+Via CLI:
+
+```bash
+curd --profile supervised workspace begin
+```
+
+<Note>
+If no profile is specified, CURD uses `profiles.default` from `settings.toml`.
+</Note>
+
+## Runtime Ceilings
+
+Two runtime ceilings control maximum capability:
+
+### Full Mode
+
+Exposes the complete implemented surface:
+- All tools available
+- All workspace actions
+- Plan execution
+- Shell execution (if profile allows)
+
+```bash
+export CURD_MODE=full
+curd mcp --root .
+```
+
+### Lite Mode
+
+Intentionally restrictive:
+- `workspace` (limited to: `status`, `list`, `dependencies`)
+- `search`
+- `read`
+- `edit`
+- `graph`
+- Protocol basics only
+
+```bash
+export CURD_MODE=lite
+curd mcp --root .
+```
+
+<Warning>
+`lite` is a hard ceiling. Profiles cannot escape it. If the ceiling is `lite`, even an `autonomous` profile is limited to lite capabilities.
+</Warning>
+
+## Session Management for Agents
+
+Mutation requires an active workspace session. This is **mandatory** and enforced by the control plane.
+
+### Agent Session Workflow
+
+<Steps>
+
+<Step title="Check session status">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "status"
+    }
+  }
+}
+```
+
+Response:
+```json
+{
+  "result": {
+    "active": false
+  }
+}
+```
+
+</Step>
+
+<Step title="Begin a session">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "begin"
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Perform mutations">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "edit",
+    "arguments": {
+      "uri": "src/lib.rs::alpha",
+      "code": "pub fn alpha() {}"
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Inspect changes">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "diff"
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Commit or rollback">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "commit"
+    }
+  }
+}
+```
+
+Or:
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {
+      "action": "rollback"
+    }
+  }
+}
+```
+
+</Step>
+
+</Steps>
+
+<Warning>
+Attempting to call `edit`, `refactor`, or other mutating tools without an active session will result in a barrier error:
+
+```json
+{
+  "error": {
+    "code": -32000,
+    "message": "Session required: Cannot perform mutations without an active workspace session"
+  }
+}
+```
+</Warning>
+
+## CURD-CODEX Integration
+
+CURD-CODEX should be treated as an **agent-facing control-plane client**.
+
+### Recommended Behavior
+
+<Steps>
+
+<Step title="Query tools/list">
+
+Understand what's available:
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
+```
+
+</Step>
+
+<Step title="Choose a profile">
+
+Select based on the task:
+- `assist` for read-only exploration
+- `supervised` for guided mutations
+- `autonomous` for full automation (use with caution)
+
+</Step>
+
+<Step title="Open a connection/session">
+
+Establish context:
+
+```json
+{
+  "method": "connect",
+  "params": {
+    "profile": "supervised",
+    "actor_id": "codex_agent_123"
+  }
+}
+```
+
+</Step>
+
+<Step title="Begin workspace session before mutating">
+
+Always open a session before mutations:
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "workspace",
+    "arguments": {"action": "begin"}
+  }
+}
+```
+
+</Step>
+
+<Step title="Use .curd source flows">
+
+For complex workflows:
+1. Write `.curd` script
+2. Check: `run check script.curd`
+3. Compile: `run compile script.curd`
+4. Edit plan: `plan edit <plan-id>`
+5. Execute: `run script.curd`
+
+</Step>
+
+<Step title="Inspect structured errors">
+
+Adapt based on error types:
+- `ceiling_denied`: Operation not available in current ceiling
+- `profile_denied`: Profile lacks required capability
+- `session_required`: Must open session first
+- `policy_denied`: Blocked by policy rules
+
+</Step>
+
+</Steps>
+
+### What CURD-CODEX Should NOT Do
+
+<Warning>
+- Assume direct shell ownership
+- Execute plans without a workspace session
+- Assume tool availability outside the active runtime ceiling
+- Bypass profile checks by calling core directly
+</Warning>
+
+## CURD-GPUI Integration
+
+CURD-GPUI should be treated as the **operator-facing control-plane client**.
+
+### Capabilities
+
+CURD-GPUI should:
+- Render state, plans, traces, diffs, review findings, graph views
+- Use the same routed operations as other clients
+- Prefer read/traverse/history/status/doctor/context/session review flows
+- Display profile and approval boundaries clearly
+
+### Surfaces to Implement
+
+<AccordionGroup>
+
+<Accordion title="Runtime Status">
+- Active runtime ceiling (`full` or `lite`)
+- Current profile
+- Capability atoms available
+- Session state
+</Accordion>
+
+<Accordion title="Session View">
+- Active session UUID
+- Staged files
+- Shadow diff view
+- Conflict warnings
+</Accordion>
+
+<Accordion title="Plan Management">
+- List compiled plans
+- Show plan metadata (explain, why, risk, tags)
+- Display safeguards
+- Execution history
+</Accordion>
+
+<Accordion title="Graph Visualization">
+- Call graph
+- Dependency graph
+- Impact radius
+- Architectural alerts
+</Accordion>
+
+<Accordion title="Review Findings">
+- Semantic test results
+- Graph cohesion issues
+- Policy violations
+- Shadow diff analysis
+</Accordion>
+
+</AccordionGroup>
+
+<Note>
+CURD-GPUI should not gain special mutation privileges just because it's visual. It follows the same session and profile rules as other interfaces.
+</Note>
+
+## Required Request Context
+
+For app agents, requests should carry explicit context:
+
+```json
+{
+  "profile": "supervised",
+  "session_token": "sess_a1b2c3d4",
+  "actor_id": "agent_codex_123",
+  "disclosure_level": "standard"
+}
+```
+
+- **profile**: Which capability profile to use
+- **session_token**: Active session identifier
+- **actor_id**: Agent/user identifier for audit trail
+- **disclosure_level**: Progressive disclosure setting (future)
+
+## Plans and DSLs in Agent Workflows
+
+Plans and DSL execution are **not privileged bypasses**.
+
+### Current Hardening Rules
+
+- Plan nodes are bounded in count (max 1000)
+- Dependency fan-in is bounded (max 100 per node)
+- Retries are bounded
+- Output compaction limits are bounded
+- Duplicate node IDs are rejected
+- Unsupported internal commands are rejected
+- Non-human plan execution cannot use `clear_shadow`
+- Mutating plan/DSL payloads require an active workspace session
+
+### Safe Agent Model for Plans
+
+<Steps>
+
+<Step title="Simulate first (when possible)">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "simulate",
+    "arguments": {
+      "plan_id": "plan_xyz"
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Open a workspace session">
+
+```json
+{"name": "workspace", "arguments": {"action": "begin"}}
+```
+
+</Step>
+
+<Step title="Execute the plan or DSL">
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "execute_plan",
+    "arguments": {
+      "plan_id": "plan_xyz"
+    }
+  }
+}
+```
+
+</Step>
+
+<Step title="Inspect results and history">
+
+```json
+{"name": "workspace", "arguments": {"action": "diff"}}
+{"name": "session_log", "arguments": {}}
+```
+
+</Step>
+
+<Step title="Commit or rollback explicitly">
+
+```json
+{"name": "workspace", "arguments": {"action": "commit"}}
+```
+
+</Step>
+
+</Steps>
+
+## Error Handling
+
+Interfaces should treat CURD errors as structured control signals.
+
+### Error Categories
+
+<CodeGroup>
+
+```json Ceiling Denied
+{
+  "error": {
+    "code": -32001,
+    "message": "Ceiling denied: shell execution not available in lite mode",
+    "data": {
+      "ceiling": "lite",
+      "requested_capability": "exec.command"
+    }
+  }
+}
+```
+
+```json Profile Denied
+{
+  "error": {
+    "code": -32002,
+    "message": "Profile denied: 'assist' profile lacks 'change.apply' capability",
+    "data": {
+      "profile": "assist",
+      "required_capability": "change.apply",
+      "available_capabilities": ["lookup", "read"]
+    }
+  }
+}
+```
+
+```json Session Required
+{
+  "error": {
+    "code": -32003,
+    "message": "Session required: Cannot perform mutations without an active workspace session",
+    "data": {
+      "tool": "edit",
+      "required_action": "workspace:begin"
+    }
+  }
+}
+```
+
+```json Policy Denied
+{
+  "error": {
+    "code": -32004,
+    "message": "Policy denied: Blocklisted command 'rm -rf /'",
+    "data": {
+      "policy_rule": "exec.blocklist",
+      "matched_pattern": "rm.*-rf"
+    }
+  }
+}
+```
+
+</CodeGroup>
+
+<Tip>
+Do not flatten these into generic text in the app layer. Preserve the structured fields so the agent or UI can adapt correctly.
+</Tip>
+
+## Recommended Integration Pattern
+
+For app agents building on CURD:
+
+<Steps>
+
+<Step title="Read tools/list">
+Understand what's available in the current environment.
+</Step>
+
+<Step title="Select intended profile">
+Choose based on the agent's role and task.
+</Step>
+
+<Step title="Open connection/session">
+Establish context for the agent.
+</Step>
+
+<Step title="Open workspace session before mutations">
+Always begin a session before any mutating or runtime plan flow.
+</Step>
+
+<Step title="Use routed operations only">
+Never bypass the control plane.
+</Step>
+
+<Step title="Persist structured outputs">
+Store CURD's structured results in the app's own state model.
+</Step>
+
+<Step title="Render boundaries explicitly">
+Display approval, session, and profile boundaries clearly in the UI.
+</Step>
+
+</Steps>
+
+## What Agents Must Never Do
+
+<Warning>
+- Call `curd-core` directly to perform business logic
+- Run plan payloads as a way to bypass normal tool restrictions
+- Assume GPUI/CODEX are privileged surfaces
+- Write directly into workspace files outside CURD's session flow
+- Convert structured policy errors into silent retries without changing scope
+</Warning>
+
+## Practical Summary
+
+CURD-CODEX and CURD-GPUI are **not separate execution authorities**. They are interface adapters over the same control plane.
+
+That control plane is responsible for:
+- Validation
+- Normalization
+- Profile gating
+- Runtime ceiling enforcement
+- Session enforcement
+- Policy decisions
+- Routing into `curd-core`
+
+<Note>
+If your app agent follows this contract, it stays aligned with CURD's safety and determinism model instead of drifting into a parallel runtime.
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="First Workflow" icon="play" href="/guides/first-workflow">
+    Start with the basics
+  </Card>
+  <Card title="Safe Mutation" icon="shield" href="/guides/safe-mutation">
+    Understand workspace sessions
+  </Card>
+  <Card title="Authoring Scripts" icon="code" href="/guides/authoring-scripts">
+    Write .curd automation scripts
+  </Card>
+  <Card title="Compiled Plans" icon="file-contract" href="/guides/compiled-plans">
+    Govern execution with plan artifacts
+  </Card>
+</CardGroup>

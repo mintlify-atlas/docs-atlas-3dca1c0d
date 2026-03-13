@@ -1,0 +1,390 @@
+---
+title: curd test
+description: Run semantic integrity tests on the symbol graph
+---
+
+Run semantic integrity and architectural validation tests on the indexed symbol graph.
+
+## Usage
+
+```bash
+curd test [scope] [options]
+```
+
+Aliases: `curd tst`
+
+## Description
+
+The `test` command validates workspace semantic integrity:
+
+- **Node coverage** - Checks symbol density and dead zones
+- **Edge connectivity** - Validates dependency graph cohesion
+- **Architecture audit** - Detects cycles and structural issues
+- **Policy validation** - Verifies policy enforcement
+
+This is essential after mutations to ensure code intelligence remains accurate.
+
+## Arguments
+
+<ParamField path="scope" type="string" default="all">
+  Test scope: `nodes`, `edges`, `policy`, `architecture`, or `all`
+</ParamField>
+
+## Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+<ParamField path="--verbose" type="flag">
+  Show detailed list of broken links and dead zones
+</ParamField>
+
+## Scopes
+
+### All Tests (Default)
+
+```bash
+curd test
+```
+
+or
+
+```bash
+curd test all
+```
+
+Runs all test categories.
+
+### Node Coverage
+
+```bash
+curd test nodes
+```
+
+Validates:
+- Symbol indexing coverage
+- Symbol density (symbols per 1000 files)
+- Dead zones (files with no symbols)
+
+### Edge Connectivity
+
+```bash
+curd test edges
+```
+
+Validates:
+- Dependency graph cohesion
+- Broken links (unresolved references)
+- Stub resolution ratio
+- Confidence distribution
+
+### Policy Validation
+
+```bash
+curd test policy
+```
+
+Validates:
+- Path allow/deny rules
+- Blocked file protections
+- Policy engine correctness
+
+### Architecture Audit
+
+```bash
+curd test architecture
+```
+
+Validates:
+- Circular dependencies
+- Architectural cycles
+- Module structure
+
+## Examples
+
+### Run All Tests
+
+```bash
+curd test
+```
+
+Output:
+```
+Running semantic integrity tests...
+
+Node Coverage:
+  Symbols indexed: 1,847
+  Symbol density: 13.0 per 1k files
+  Dead zones: 3 files
+  Status: PASS
+
+Edge Connectivity:
+  Cohesion ratio: 0.94
+  Broken links: 2
+  Resolved stubs: 145/147
+  Status: PASS
+
+Architecture Audit:
+  Cycles detected: 0
+  Status: PASS
+
+Policy Validation:
+  Protected paths: OK
+  Status: PASS
+
+Overall: PASS (4/4 categories)
+```
+
+### Verbose Node Testing
+
+```bash
+curd test nodes --verbose
+```
+
+Output:
+```
+Node Coverage:
+  Symbols indexed: 1,847
+  Symbol density: 13.0 per 1k files
+  Dead zones: 3 files
+
+Dead zone files:
+  1. tests/fixtures/broken.rs (parse error)
+  2. examples/placeholder.js (empty file)
+  3. docs/draft.md (non-code file)
+
+Status: PASS
+```
+
+### Verbose Edge Testing
+
+```bash
+curd test edges --verbose
+```
+
+Output:
+```
+Edge Connectivity:
+  Cohesion ratio: 0.94
+  Broken links: 2
+  Resolved stubs: 145/147
+  Total stubs: 147
+
+Confidence distribution:
+  High: 120 (81.6%)
+  Medium: 25 (17.0%)
+  Low: 2 (1.4%)
+
+Top unresolved linkages:
+  1. src/external.rs::external_api
+  2. src/vendored.rs::deprecated_call
+
+Status: PASS
+```
+
+### Test Specific Workspace
+
+```bash
+curd test all --root ~/projects/my-app
+```
+
+### Test After Mutation
+
+```bash
+curd workspace begin
+curd edit "src/lib.rs::process" --action upsert --code "..."
+curd test edges  # Verify graph integrity
+curd workspace commit
+```
+
+## Integration with Scripts
+
+Include tests in `.curd` scripts:
+
+```curd
+# scripts/safe_refactor.curd
+
+use session required
+
+let new_impl = """..."""
+
+atomic {
+    edit uri="src/api.rs::handler" action="upsert" code=$new_impl
+    test scope="edges" strict=true
+    test scope="architecture"
+}
+```
+
+## Output Details
+
+### Node Coverage Metrics
+
+- **Symbols indexed**: Total symbols in the index
+- **Symbol density**: Symbols per 1000 files
+- **Dead zones**: Files that failed to index or have no symbols
+
+### Edge Connectivity Metrics
+
+- **Cohesion ratio**: Fraction of symbols participating in the graph
+- **Broken links**: Unresolved stub references
+- **Resolved stubs**: Stubs that successfully link to definitions
+- **Confidence distribution**: Quality of edge resolutions
+
+### Architecture Audit Metrics
+
+- **Cycles detected**: Circular dependency count
+- **Cycle paths**: Specific module cycles (verbose mode)
+
+### Policy Validation
+
+- **Protected paths**: Files that should be denied for mutation
+- **Policy enforcement**: Verification that policies work correctly
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | All tests passed |
+| 1 | One or more tests failed |
+
+## Use Cases
+
+### CI/CD Integration
+
+```yaml
+# .github/workflows/curd-test.yml
+- name: Run CURD Tests
+  run: |
+    curd doctor --strict
+    curd test all --verbose
+```
+
+### Pre-commit Hook
+
+```bash
+#!/bin/bash
+# .git/hooks/pre-commit
+
+curd test edges || {
+    echo "CURD test failed - graph integrity compromised"
+    exit 1
+}
+```
+
+### Post-mutation Validation
+
+```bash
+curd workspace begin
+# ... make changes ...
+curd test all
+if [ $? -eq 0 ]; then
+    curd workspace commit
+else
+    echo "Tests failed, rolling back"
+    curd workspace rollback
+fi
+```
+
+### Onboarding Check
+
+```bash
+# After cloning repo
+curd init
+curd doctor
+curd test all --verbose
+```
+
+## MCP/API Usage
+
+```json
+{
+  "tool": "test",
+  "args": {
+    "scope": "all",
+    "verbose": true
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "scope": "all",
+  "node_coverage": {
+    "symbols_indexed": 1847,
+    "symbol_density": 13.0,
+    "dead_zones": ["tests/fixtures/broken.rs"]
+  },
+  "edge_connectivity": {
+    "cohesion_ratio": 0.94,
+    "broken_links": 2,
+    "resolved_stubs": 145,
+    "total_stubs": 147
+  },
+  "architecture_audit": {
+    "cycles": []
+  },
+  "policy_validation": {
+    "pass": true
+  },
+  "overall": "pass"
+}
+```
+
+## Related Commands
+
+- [`curd doctor`](/cli/doctor) - Build and validate index
+- [`curd graph`](/cli/graph) - Explore dependencies
+- [`curd workspace`](/cli/workspace) - Manage mutations
+
+## Troubleshooting
+
+### High Broken Link Count
+
+Rebuild index:
+
+```bash
+curd doctor --index-mode full
+curd test edges --verbose
+```
+
+Check if external dependencies need indexing:
+
+```bash
+curd context add ../external-lib --read
+```
+
+### Dead Zones
+
+Identify files that failed to parse:
+
+```bash
+curd test nodes --verbose
+curd doctor --report-out report.json
+cat report.json | jq '.findings'
+```
+
+Fix parse errors or install language plugins.
+
+### Cycles Detected
+
+```bash
+curd test architecture --verbose
+```
+
+Review cycle paths and refactor to break circular dependencies.
+
+### Policy Validation Failed
+
+Check settings.toml:
+
+```toml
+[policy.paths]
+allow = ["**"]
+deny = [".curd/**", ".git/**"]
+```
+
+Ensure `.curd/settings.toml` is correctly blocked.

@@ -1,0 +1,506 @@
+---
+title: Native Tool Packages (.curdt)
+description: Extend CURD with signed, sandboxed sidecar tools
+---
+
+Native tool packages (`.curdt`) extend CURD with custom sandboxed tools that integrate with the execution model, MCP surface, and workflow engine.
+
+## What Tool Packages Provide
+
+A `.curdt` package includes:
+
+- **Executable binary** - Platform-specific tool implementation
+- **Manifest metadata** - Tool description, capabilities, and schema
+- **JSON stdio contract** - Structured input/output protocol
+- **Sandboxed execution** - Restricted subprocess environment
+- **MCP integration** - Automatic tool discovery and documentation
+
+## Package Structure
+
+A tool package contains:
+
+```
+payload/
+├── manifest.json          # Package metadata and tool schema
+└── bin/
+    ├── tool-linux         # Linux executable
+    ├── tool-macos         # macOS executable
+    └── tool-windows.exe   # Windows executable
+```
+
+## Manifest Format
+
+The manifest template is located at:
+
+```
+curd-core/templates/tool_plugin.curdt.template.json
+```
+
+### Example Manifest
+
+```json
+{
+  "kind": "tool",
+  "id": "my-custom-tool",
+  "version": "1.0.0",
+  "name": "My Custom Tool",
+  "description": "Performs custom analysis on code",
+  "tool": {
+    "name": "analyze_code",
+    "description": "Analyze code structure and quality",
+    "entrypoint": "bin/tool-linux",
+    "protocol": "json_stdio_v1",
+    "timeout_ms": 30000,
+    "max_output_bytes": 1048576,
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {"type": "string"},
+        "check_complexity": {"type": "boolean"}
+      },
+      "required": ["file_path"]
+    }
+  },
+  "payload_files": [
+    "bin/tool-linux",
+    "bin/tool-macos",
+    "bin/tool-windows.exe"
+  ]
+}
+```
+
+## Runtime Contract
+
+Tool executables **must** implement the `json_stdio_v1` protocol:
+
+### Input
+
+1. Read **one** JSON object from `stdin`
+2. Parse and validate the input against your schema
+
+### Processing
+
+3. Perform the requested operation
+4. Respect timeout constraints (from manifest `timeout_ms`)
+
+### Output
+
+5. Write **one** JSON object to `stdout`
+6. Avoid extra framing, logging, or noise on `stdout`
+7. Use `stderr` for diagnostic messages only
+
+### Example Tool Implementation (Python)
+
+```python
+#!/usr/bin/env python3
+import json
+import sys
+
+def main():
+    # Read input
+    input_data = json.load(sys.stdin)
+    
+    # Process
+    file_path = input_data["file_path"]
+    check_complexity = input_data.get("check_complexity", False)
+    
+    # Analyze file
+    result = analyze_file(file_path, check_complexity)
+    
+    # Write output
+    output = {
+        "status": "ok",
+        "file": file_path,
+        "metrics": result
+    }
+    json.dump(output, sys.stdout)
+
+if __name__ == "__main__":
+    main()
+```
+
+### Example Tool Implementation (Rust)
+
+```rust
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Write};
+
+#[derive(Deserialize)]
+struct Input {
+    file_path: String,
+    check_complexity: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct Output {
+    status: String,
+    file: String,
+    metrics: serde_json::Value,
+}
+
+fn main() -> io::Result<()> {
+    let mut input_str = String::new();
+    io::stdin().read_to_string(&mut input_str)?;
+    
+    let input: Input = serde_json::from_str(&input_str)?;
+    
+    let metrics = analyze_file(&input.file_path, input.check_complexity.unwrap_or(false));
+    
+    let output = Output {
+        status: "ok".to_string(),
+        file: input.file_path,
+        metrics,
+    };
+    
+    serde_json::to_writer(io::stdout(), &output)?;
+    Ok(())
+}
+```
+
+## Security and Sandboxing
+
+CURD enforces strict execution boundaries for tool plugins:
+
+### Subprocess Isolation
+
+- Tools run as separate processes
+- No direct access to CURD's memory or state
+- Communication only via stdin/stdout JSON
+
+### Path Confinement
+
+- Entrypoint must be within the install directory
+- Cannot execute arbitrary system binaries
+- Workspace-relative paths are validated
+
+### Resource Limits
+
+- **Timeout**: Defined by `timeout_ms` in manifest (default: 30s)
+- **Output size**: Defined by `max_output_bytes` (default: 1MB)
+- **Capability gating**: Subject to profile and policy restrictions
+
+### Protocol Enforcement
+
+Only `json_stdio_v1` is supported:
+- No shell interpretation
+- No command injection vectors
+- Structured, validatable I/O
+
+## Installation Process
+
+When you install a signed `.curdt` archive:
+
+### 1. Verification
+
+CURD verifies:
+- Archive extension is `.curdt`
+- Manifest `kind` field is `"tool"`
+- All payload file hashes match manifest
+- Ed25519 signature is valid and from a trusted key
+- Tool name doesn't shadow reserved native tools
+
+### 2. Installation
+
+- Payload is extracted to `.curd/plugins/tool/<package_id>/`
+- Manifest metadata is recorded
+- Entrypoint path is validated
+
+### 3. Tool Discovery
+
+The tool becomes available:
+- In MCP `tools/list` responses
+- Through native control-plane calls
+- With manifest-derived documentation
+- Subject to profile capability checks
+
+## Creating a Tool Package
+
+### 1. Implement the Tool
+
+Build an executable that:
+- Reads one JSON object from stdin
+- Writes one JSON object to stdout
+- Handles errors gracefully
+- Respects timeout constraints
+
+### 2. Test Locally
+
+```bash
+echo '{"file_path": "test.rs"}' | ./bin/tool-linux
+```
+
+Verify:
+- Valid JSON output
+- No extra output on stdout
+- Errors reported via stderr or error JSON
+
+### 3. Create the Manifest
+
+```bash
+cp curd-core/templates/tool_plugin.curdt.template.json manifest.json
+```
+
+Define:
+- Tool metadata
+- Entrypoint path (platform-specific)
+- Input/output schema
+- Timeout and size limits
+
+### 4. Package and Sign
+
+```bash
+cargo run -q -p curd-core --bin curd-plugin-pack -- \
+  --manifest manifest.json \
+  --payload-root payload/ \
+  --out my-tool.curdt \
+  --private-key-file signing.key
+```
+
+### 5. Install
+
+```bash
+# Trust the signing key
+curd plugin-trust add mykey \
+  --pubkey-hex "..." \
+  --kind tool
+
+# Install the package
+curd plugin-tool add my-tool.curdt
+```
+
+## CLI Commands
+
+### List Installed Tool Packages
+
+```bash
+curd plugin-tool list
+```
+
+Alias: `curd ptool list`
+
+### Install a Tool Package
+
+```bash
+curd plugin-tool add path/to/package.curdt
+```
+
+Alias: `curd ptool add`
+
+<ParamField path="archive_path" type="PathBuf" required>
+  Path to the signed `.curdt` archive file
+</ParamField>
+
+### Remove a Tool Package
+
+```bash
+curd plugin-tool remove <package_id>
+```
+
+Alias: `curd ptool remove`
+
+<ParamField path="package_id" type="string" required>
+  Installed package identifier (from manifest `id` field)
+</ParamField>
+
+### Global Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## MCP/API Usage
+
+### List Tool Packages
+
+```json
+{
+  "tool": "plugin_tool",
+  "args": {
+    "action": "list"
+  }
+}
+```
+
+### Add Tool Package
+
+```json
+{
+  "tool": "plugin_tool",
+  "args": {
+    "action": "add",
+    "archive_path": "/path/to/mytool.curdt"
+  }
+}
+```
+
+### Remove Tool Package
+
+```json
+{
+  "tool": "plugin_tool",
+  "args": {
+    "action": "remove",
+    "package_id": "my-custom-tool"
+  }
+}
+```
+
+## Plugin Trust Management
+
+Manage trusted signing keys for plugin packages.
+
+### List Trusted Keys
+
+```bash
+curd plugin-trust list
+```
+
+Alias: `curd ptrust list`
+
+### Add a Trusted Key
+
+```bash
+curd plugin-trust add <key_id> \
+  --pubkey-hex "a1b2c3d4..." \
+  --kind tool \
+  --kind language \
+  --label "Vendor Name"
+```
+
+Alias: `curd ptrust add`
+
+<ParamField path="key_id" type="string" required>
+  Unique identifier for this signing key
+</ParamField>
+
+<ParamField path="--pubkey-hex" type="string" required>
+  Ed25519 public key in hexadecimal format
+</ParamField>
+
+<ParamField path="--kind" type="string[]" required>
+  Allowed plugin kinds for this key: `tool`, `language`
+</ParamField>
+
+<ParamField path="--label" type="string">
+  Optional human-readable label for this key
+</ParamField>
+
+### Get a Trusted Key
+
+```bash
+curd plugin-trust get <key_id>
+```
+
+### Remove a Trusted Key
+
+```bash
+curd plugin-trust remove <key_id>
+```
+
+### Enable/Disable Keys
+
+```bash
+curd plugin-trust enable <key_id>
+curd plugin-trust disable <key_id>
+```
+
+## Example: Native Tool Extension
+
+See the reference implementation:
+
+```
+examples/curd-native-tool-extension/
+├── README.md
+├── manifest.json
+├── payload/
+│   └── bin/
+│       ├── analyze-linux
+│       └── analyze-macos
+└── signing.key
+```
+
+This demonstrates:
+- Complete manifest with schema
+- Multi-platform executable packaging
+- JSON stdio protocol implementation
+- Signature generation and verification
+
+## Capability Integration
+
+Plugin tools integrate with CURD's capability system:
+
+### Profile Restrictions
+
+Tools respect profile capabilities:
+
+```toml
+[profiles.supervised]
+capabilities = ["lookup", "read", "plugin.use"]
+# Agent can use installed plugins but cannot install new ones
+```
+
+### Runtime Ceiling
+
+In `lite` mode:
+- Plugin runtime can be disabled entirely
+- Tool installation is blocked
+- Existing tools may be restricted
+
+### Policy Enforcement
+
+Tools are subject to workspace policies:
+- Execution sandboxing
+- Timeout enforcement
+- Output size limits
+- Workspace boundary validation
+
+## Troubleshooting
+
+### Tool Not Found After Installation
+
+Check installation:
+
+```bash
+curd plugin-tool list
+```
+
+Verify entrypoint path matches your platform in the manifest.
+
+### Signature Verification Failed
+
+Ensure signing key is trusted:
+
+```bash
+curd plugin-trust list
+curd plugin-trust add <key_id> --pubkey-hex "..." --kind tool
+```
+
+### Tool Execution Timeout
+
+Increase `timeout_ms` in the manifest, or optimize your tool's performance.
+
+### Invalid JSON Output
+
+Verify:
+1. Tool writes exactly one JSON object to stdout
+2. No extra logging or debugging output on stdout (use stderr)
+3. JSON is valid and well-formed
+
+Test manually:
+
+```bash
+echo '{"test": true}' | ./bin/tool-linux | jq .
+```
+
+### Permission Denied
+
+Check:
+1. Executable has correct permissions (`chmod +x`)
+2. Entrypoint path is relative to install directory
+3. Platform matches (e.g., Linux binary on Linux system)
+
+## Related Resources
+
+- [Native Tool Extension Example](/examples/native-tool-extension)
+- [Plugin system overview](/plugins/overview)
+- [Runtime modes and profiles](/cli/runtime-modes)

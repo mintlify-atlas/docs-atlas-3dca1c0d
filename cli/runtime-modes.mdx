@@ -1,0 +1,484 @@
+---
+title: Runtime Modes & Ceilings
+description: Understand CURD's runtime mode system and capability ceilings
+---
+
+CURD's runtime mode system provides a three-layer capability model for governance and safety.
+
+## Three-Layer Model
+
+CURD determines what can be done through three layers:
+
+### 1. Runtime Ceiling
+
+The absolute limit of what's **possible** in the binary.
+
+```toml
+[runtime]
+ceiling = "full"  # or "lite"
+```
+
+### 2. Profile
+
+What a specific **actor is allowed** to do.
+
+```toml
+[profiles.supervised]
+capabilities = ["lookup", "read", "change.apply"]
+```
+
+### 3. Policy
+
+What specific **requests are permitted**.
+
+```toml
+[policy.paths]
+deny = [".curd/**", "secrets/**"]
+```
+
+**Evaluation order:**
+```
+Ceiling gates → Profile gates → Policy can deny
+```
+
+If any layer blocks the request, it fails.
+
+## Runtime Ceilings
+
+### Full Mode
+
+```toml
+[runtime]
+ceiling = "full"
+```
+
+**All features enabled:**
+
+- Core operations (search, read, edit, graph)
+- Workspace transactions
+- Build and execution
+- Plan compilation and execution
+- Plugin management
+- Refactoring tools
+- Context linking
+- Full MCP surface
+
+**Use for:**
+- Development workstations
+- Autonomous agent deployments
+- Full-featured environments
+
+### Lite Mode
+
+```toml
+[runtime]
+ceiling = "lite"
+```
+
+**Restricted to core operations:**
+
+- `search` - Symbol search
+- `read` - File and symbol reading
+- `edit` - Code mutations
+- `graph` - Dependency traversal
+- `workspace` (limited):
+  - `status`
+  - `list`
+  - `dependencies`
+
+**Blocked:**
+- Build execution
+- Plan management
+- Plugin installation
+- Refactoring operations
+- Context linking
+- Advanced MCP tools
+- Shell execution
+
+**Use for:**
+- Sandboxed environments
+- Untrusted contexts
+- Minimal attack surface
+- Code reading agents
+
+## Capability Availability by Ceiling
+
+| Capability | Full | Lite |
+|------------|------|------|
+| `lookup` | ✓ | ✓ |
+| `traverse` | ✓ | ✓ |
+| `read` | ✓ | ✓ |
+| `change.apply` | ✓ | ✓ |
+| `session.begin` | ✓ | ✓* |
+| `session.verify` | ✓ | ✓* |
+| `session.commit` | ✓ | ❌ |
+| `exec.task` | ✓ | ❌ |
+| `exec.command` | ✓ | ❌ |
+| `plan.execute` | ✓ | ❌ |
+| `plugin.manage` | ✓ | ❌ |
+| `plugin.trust` | ✓ | ❌ |
+| `review.run` | ✓ | ❌ |
+
+*In lite mode, `workspace` is restricted to `status`, `list`, and `dependencies` only.
+
+## Setting Runtime Mode
+
+### Via Configuration
+
+Edit `.curd/settings.toml`:
+
+```toml
+[runtime]
+ceiling = "lite"
+```
+
+### Via Environment Variable
+
+```bash
+export CURD_MODE=lite
+curd search "function_name"
+```
+
+```bash
+export CURD_MODE=full
+curd build
+```
+
+**Note:** Environment variable takes precedence over config file.
+
+### Verification
+
+Check active mode:
+
+```bash
+curd config show | grep ceiling
+```
+
+or
+
+```bash
+echo $CURD_MODE
+```
+
+## Interaction with Profiles
+
+Ceiling and profile work together:
+
+### Example: Full Ceiling + Assist Profile
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.assist]
+capabilities = ["lookup", "read"]
+```
+
+**Result:**
+- Ceiling allows all features
+- Profile restricts to read-only
+- Agent can search and read, nothing else
+
+### Example: Lite Ceiling + Autonomous Profile
+
+```toml
+[runtime]
+ceiling = "lite"
+
+[profiles.autonomous]
+capabilities = [
+    "lookup", "traverse", "read", "change.apply",
+    "exec.command",  # Blocked by lite ceiling
+    "plan.execute",  # Blocked by lite ceiling
+]
+```
+
+**Result:**
+- Profile requests `exec.command` and `plan.execute`
+- Ceiling blocks them anyway
+- Agent can only use capabilities available in lite mode
+
+### Example: Full Ceiling + Supervised Profile
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.supervised]
+capabilities = [
+    "lookup", "traverse", "read", "change.apply",
+    "session.begin", "session.verify",
+    "exec.task", "plan.execute",
+]
+session_required_for_change = true
+```
+
+**Result:**
+- All capabilities available
+- Session required for mutations
+- Safe supervised agent operation
+
+## Use Cases
+
+### Development Workstation
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.default]
+role = "human"
+capabilities = ["lookup", "traverse", "read", "change.apply", "session.begin", "session.verify", "exec.task"]
+session_required_for_change = true
+```
+
+Full features with safe defaults.
+
+### Sandboxed Code Assistant
+
+```toml
+[runtime]
+ceiling = "lite"
+
+[profiles.assistant]
+role = "assistant"
+capabilities = ["lookup", "read"]
+```
+
+Read-only assistant with minimal attack surface.
+
+### CI/CD Pipeline
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.ci]
+role = "ci_system"
+capabilities = ["lookup", "read", "exec.task"]
+session_required_for_change = false
+```
+
+Build and test execution, no mutations.
+
+### Autonomous Migration Agent
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.migration]
+role = "migration_agent"
+capabilities = [
+    "lookup", "traverse", "read",
+    "change.apply", "session.begin", "session.commit",
+    "plan.execute",
+]
+session_required_for_change = false
+promotion = "auto"
+```
+
+Full autonomy for trusted internal automation.
+
+## Security Considerations
+
+### Lite Mode
+
+**Safer for:**
+- Untrusted environments
+- Third-party integrations
+- Public-facing services
+- Code reading tools
+
+**Trade-offs:**
+- No build execution
+- No plan workflows
+- Limited workspace management
+
+### Full Mode
+
+**Required for:**
+- Complete development workflows
+- Autonomous agents
+- Build automation
+- Plan compilation and execution
+
+**Risks:**
+- Shell command execution
+- File system mutations
+- Plugin installation
+
+**Mitigations:**
+- Use restrictive profiles
+- Enforce session requirements
+- Apply strict policies
+- Sandbox execution
+
+## Policy Layer
+
+Even in full mode, policies can restrict operations:
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.default]
+capabilities = ["change.apply"]
+
+[policy.paths]
+deny = [".curd/**", "secrets/**", "*.key"]
+```
+
+**Result:**
+- Ceiling allows mutations
+- Profile allows `change.apply`
+- Policy blocks edits to `.curd/**` and `secrets/**`
+
+Attempt to edit `.curd/settings.toml`:
+
+```bash
+curd edit ".curd/settings.toml" --action upsert --code "..."
+# Error: Policy violation: path '.curd/settings.toml' is denied
+```
+
+## MCP Surface Differences
+
+### Full Mode MCP Tools
+
+All tools available:
+
+```json
+{
+  "tools": [
+    "search", "read", "edit", "graph",
+    "workspace", "session",
+    "build", "shell",
+    "plan", "execute_plan",
+    "plugin_language", "plugin_tool", "plugin_trust",
+    "refactor", "context",
+    "test", "doctor"
+  ]
+}
+```
+
+### Lite Mode MCP Tools
+
+Restricted set:
+
+```json
+{
+  "tools": [
+    "search", "read", "edit", "graph",
+    "workspace"  // Limited to status, list, dependencies
+  ]
+}
+```
+
+## Transitioning Between Modes
+
+### From Full to Lite
+
+1. Update configuration:
+
+```bash
+curd config set runtime.ceiling lite
+```
+
+2. Restart MCP server or reload configuration
+
+3. Verify:
+
+```bash
+curd config show | grep ceiling
+```
+
+### From Lite to Full
+
+1. Update configuration:
+
+```bash
+curd config set runtime.ceiling full
+```
+
+2. Restart MCP server or reload configuration
+
+3. Verify full tools available:
+
+```bash
+curd build  # Should work in full mode
+```
+
+## Environment-Specific Modes
+
+### Development
+
+```bash
+export CURD_MODE=full
+```
+
+### Staging
+
+```bash
+export CURD_MODE=full
+# But use restrictive profiles
+```
+
+### Production
+
+```bash
+export CURD_MODE=lite
+# Minimal attack surface
+```
+
+## Related Documentation
+
+- [Profiles & Capabilities](/cli/profiles)
+- [Configuration Settings](/cli/settings)
+- [Profiles and Policies Concepts](/concepts/profiles-and-policies)
+
+## Troubleshooting
+
+### Tool Not Available
+
+```
+Error: Tool 'build' is not available in lite mode
+```
+
+Check mode:
+
+```bash
+curd config show | grep ceiling
+```
+
+Switch to full:
+
+```bash
+export CURD_MODE=full
+# or
+curd config set runtime.ceiling full
+```
+
+### Unexpected Restrictions
+
+Verify all three layers:
+
+```bash
+# 1. Check ceiling
+curd config show | grep ceiling
+
+# 2. Check profile
+curd config show | grep -A10 "[profiles.default]"
+
+# 3. Check policy
+curd config show | grep -A10 "[policy]"
+```
+
+### Mode Not Changing
+
+Environment variable takes precedence:
+
+```bash
+echo $CURD_MODE
+unset CURD_MODE
+# Now config file is used
+```

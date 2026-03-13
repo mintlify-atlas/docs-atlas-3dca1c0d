@@ -1,0 +1,214 @@
+---
+title: Introduction
+description: A code-intelligence control plane for humans and agents
+---
+
+# Introduction to CURD
+
+CURD is a **code-intelligence control plane** for humans and agents. It provides structural understanding, safe mutation, and governed execution for codebases of any size.
+
+## What is CURD?
+
+CURD helps you:
+
+- **Understand** a codebase structurally, not just textually
+- **Mutate** code safely inside a shadow workspace
+- **Inspect** graph impact before committing changes
+- **Author** repeatable workflows in `.curd` source scripts
+- **Compile** those workflows into governed plan artifacts
+
+<Note>
+CURD is currently in **beta** at version `v0.7.1-beta`. The architecture is stable and production-ready for supervised workflows.
+</Note>
+
+## Product Surfaces
+
+CURD is the backend and control plane. The broader product family includes:
+
+<CardGroup cols={3}>
+  <Card title="CURD" icon="gear">
+    The code-intelligence, session, plan, and execution substrate
+  </Card>
+  <Card title="CURD-CODEX" icon="robot" color="#6366f1">
+    An agent-facing coding surface with CURD as the backend (future)
+  </Card>
+  <Card title="WikiCURD" icon="users" color="#10b981">
+    A human-first GPUI management surface for developers and PMs (future)
+  </Card>
+</CardGroup>
+
+This split is intentional:
+
+- **CURD** owns correctness, routing, sessions, and code intelligence
+- **Agent surfaces** use CURD instead of bypassing it
+- **Management surfaces** stay human-first instead of turning into another opaque planning tool
+
+## Why CURD Exists
+
+Most coding workflows still make you choose between:
+
+- **Fast but sloppy** local automation
+- **Heavy but awkward** governed automation
+
+CURD tries to keep both layers:
+
+- The **source layer** stays readable
+- The **execution layer** stays explicit
+
+That is why CURD has:
+
+- `search`, `graph`, `read`, and `edit` commands
+- Workspace shadow sessions
+- Profiles and runtime ceilings
+- `.curd` source scripts
+- Compiled plan artifacts
+
+## The Four Layers
+
+CURD has four important layers:
+
+<Steps>
+  <Step title="Code Intelligence">
+    Symbol-aware search, graph traversal, and contextual reads
+    
+    ```bash
+    curd search alpha
+    curd graph src/lib.rs::alpha --direction both --depth 2
+    curd read src/lib.rs::alpha
+    ```
+  </Step>
+  
+  <Step title="Safe Mutation">
+    Shadow workspace sessions with transaction safety
+    
+    ```bash
+    curd workspace begin
+    curd edit src/lib.rs::alpha --code "pub fn alpha() {}"
+    curd workspace diff
+    curd workspace commit
+    ```
+  </Step>
+  
+  <Step title="Authoring">
+    Human-readable `.curd` scripts for repeatable workflows
+    
+    ```curd
+    # explain: tighten alpha implementation safely
+    use session required
+    
+    let patch = """
+    pub fn alpha() {
+        println!("updated");
+    }
+    """
+    
+    atomic {
+      edit uri="src/lib.rs::alpha" action="upsert" code=$patch
+    }
+    ```
+  </Step>
+  
+  <Step title="Governed Execution">
+    Compiled plan artifacts with profiles and policy enforcement
+    
+    ```bash
+    curd run check fix_alpha.curd
+    curd run compile fix_alpha.curd
+    curd plan edit <plan-id>
+    curd run fix_alpha.curd
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+If you only want local coding help, you can stay mostly in **layers 1 and 2**. If you want agentic workflows, **layers 3 and 4** become important.
+</Tip>
+
+## Use Cases
+
+You can use CURD as:
+
+- A **serious solo coding tool** for structural refactoring and safe edits
+- A **supervised agent backend** with transaction boundaries and rollback
+- An **internal execution substrate** for larger agentic systems with governance
+
+## Key Features
+
+### Search and Graph
+
+Search is not an afterthought in CURD. Version `0.7.1` adds **BM25/FTS-backed ranked retrieval** to improve top-down entry into a graph-shaped codebase.
+
+<CodeGroup>
+```bash Search for symbols
+curd search alpha
+```
+
+```bash Understand impact
+curd graph src/lib.rs::alpha --direction both --depth 2
+```
+
+```bash Read exact code
+curd read src/lib.rs::alpha
+```
+</CodeGroup>
+
+### Transaction Safety
+
+All mutations happen in a **shadow workspace** with explicit commit/rollback semantics:
+
+- `workspace begin` creates a physical shadow workspace (`.curd/shadow/root`)
+- `workspace diff` shows staged and implicit shadow changes
+- `workspace commit` performs conflict-aware writeback
+- `workspace rollback` cleans shadow state without mutating workspace files
+
+<Warning>
+Agents MUST open a session via `workspace begin` before calling any state-mutating tools. Failure to do so will result in a barrier error.
+</Warning>
+
+### Runtime Ceilings and Profiles
+
+CURD has two runtime ceilings:
+
+- `full` - Complete functionality for local and supervised use
+- `lite` - Restricted mode for sandboxed or untrusted environments
+
+Profiles in `settings.toml` provide fine-grained capability gating:
+
+- The **runtime ceiling** defines the outer boundary
+- The **active profile** defines what the actor can do
+- **Policy** can still deny a request
+
+This makes CURD usable for both indie/local workflows and enterprise agent harnesses.
+
+### Plugins
+
+CURD supports two signed plugin package formats:
+
+- `.curdl` for language ecosystem packages
+- `.curdt` for native tool packages
+
+Plugins extend CURD's language support, build system detection, and tool integration.
+
+## What's New in v0.7.1
+
+Version `0.7.1` is the release where CURD starts to feel like a real platform:
+
+- BM25/FTS-backed ranked search with safer indexing behavior
+- Stronger separation between `curd-core` and `curd`
+- Shared validation across CLI, REPL, and MCP
+- Profile-gated runtime behavior on top of `lite` / `full` ceilings
+- Real `.curd` authoring flow: `run check`, `run compile`, `plan edit`, `run`
+- Plugin hardening for `.curdl` and `.curdt`
+- Broader package-manager and launcher support
+- Much clearer local and public docs
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install CURD via native packages, language bindings, or Docker
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get started with your first CURD workflow
+  </Card>
+</CardGroup>

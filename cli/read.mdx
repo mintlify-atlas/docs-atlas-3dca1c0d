@@ -1,0 +1,344 @@
+---
+title: curd read
+description: Read files and symbols as the engine parses them
+---
+
+Read a file or semantic symbol exactly as CURD's engine parses and understands it.
+
+## Usage
+
+```bash
+curd read <uri> [options]
+```
+
+Alias: `curd red`
+
+## Description
+
+The `read` command provides semantic-aware file and symbol reading:
+
+- **File reading** - Display entire files with syntax context
+- **Symbol extraction** - Read specific functions, classes, or modules
+- **AST-aware parsing** - Shows code as the semantic engine understands it
+- **URI-based addressing** - Precise symbol references (e.g., `file.rs::function_name`)
+- **Context mapping** - Includes surrounding context and metadata
+
+This is the canonical way to retrieve source code in CURD - it shows exactly what the mutation and analysis engines see.
+
+## Arguments
+
+<ParamField path="uri" type="string" required>
+  The URI to read. Can be:
+  - File path: `src/main.rs`
+  - Symbol URI: `src/main.rs::my_function`
+  - Module path: `src/auth.rs::TokenValidator::validate`
+</ParamField>
+
+## Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## URI Formats
+
+### File URIs
+
+Read an entire file:
+
+```bash
+curd read src/auth.rs
+```
+
+### Symbol URIs
+
+Read a specific function:
+
+```bash
+curd read "src/auth.rs::validate_token"
+```
+
+Read a class method:
+
+```bash
+curd read "src/user.rs::User::new"
+```
+
+Read a nested module:
+
+```bash
+curd read "src/lib.rs::utils::helpers::parse"
+```
+
+## Examples
+
+### Read a File
+
+```bash
+curd read src/main.rs
+```
+
+Output:
+```rust
+// src/main.rs
+1 | use std::env;
+2 | 
+3 | fn main() {
+4 |     let args: Vec<String> = env::args().collect();
+5 |     println!("Args: {:?}", args);
+6 | }
+```
+
+### Read a Function
+
+```bash
+curd read "src/auth.rs::validate_token"
+```
+
+Output:
+```rust
+// src/auth.rs::validate_token (function) [lines 42-48]
+pub fn validate_token(token: &str) -> Result<bool, AuthError> {
+    if token.is_empty() {
+        return Err(AuthError::EmptyToken);
+    }
+    // Validate token logic
+    Ok(true)
+}
+```
+
+### Read a Class
+
+```bash
+curd read "src/user.rs::User"
+```
+
+Output:
+```rust
+// src/user.rs::User (struct) [lines 10-25]
+pub struct User {
+    pub id: u64,
+    pub name: String,
+    pub email: String,
+}
+
+impl User {
+    pub fn new(id: u64, name: String, email: String) -> Self {
+        Self { id, name, email }
+    }
+}
+```
+
+### Read from Different Workspace
+
+```bash
+curd read "src/config.rs::load_config" --root ~/projects/my-app
+```
+
+## Symbol Resolution
+
+CURD resolves symbols using:
+
+1. **File path matching** - Locates the source file
+2. **AST parsing** - Builds syntax tree
+3. **Symbol extraction** - Finds matching symbol by name and kind
+4. **Context building** - Includes imports, dependencies, and surrounding code
+
+### Ambiguous Symbols
+
+If multiple symbols match:
+
+```bash
+curd read "src/lib.rs::process"
+```
+
+CURD may return:
+```
+Warning: Multiple symbols found for 'process':
+  1. src/lib.rs::process (function) line 42
+  2. src/lib.rs::DataProcessor::process (method) line 87
+
+Showing: src/lib.rs::process (function)
+```
+
+Be more specific:
+
+```bash
+curd read "src/lib.rs::DataProcessor::process"
+```
+
+## Integration with Other Commands
+
+### Search and Read
+
+```bash
+curd search validate_token
+# Copy URI from results
+curd read "src/auth.rs::validate_token"
+```
+
+### Read Before Edit
+
+```bash
+# See current implementation
+curd read "src/parser.rs::parse_json"
+
+# Edit it
+curd edit "src/parser.rs::parse_json" \
+  --action upsert \
+  --code 'pub fn parse_json(s: &str) -> Result<Value> { /* new */ }'
+```
+
+### Read and Graph
+
+```bash
+# Read function
+curd read "src/api.rs::handle_request"
+
+# See what it calls
+curd graph "src/api.rs::handle_request" --depth 1
+```
+
+## Output Format
+
+Read output includes:
+
+- **Symbol metadata** - Name, kind, location
+- **Source code** - Exact code as parsed by CURD
+- **Line numbers** - For easy reference
+- **Context** - Surrounding code when relevant
+
+## MCP/API Usage
+
+### Read a File
+
+```json
+{
+  "tool": "read",
+  "args": {
+    "uri": "src/main.rs"
+  }
+}
+```
+
+### Read a Symbol
+
+```json
+{
+  "tool": "read",
+  "args": {
+    "uri": "src/auth.rs::validate_token"
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "uri": "src/auth.rs::validate_token",
+  "kind": "function",
+  "file": "src/auth.rs",
+  "line_start": 42,
+  "line_end": 48,
+  "content": "pub fn validate_token(token: &str) -> Result<bool, AuthError> {\n    if token.is_empty() {\n        return Err(AuthError::EmptyToken);\n    }\n    Ok(true)\n}",
+  "signature": "pub fn validate_token(token: &str) -> Result<bool, AuthError>"
+}
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Read completed successfully |
+| 1 | Read failed (file not found, symbol not found, parse error, etc.) |
+
+## Use Cases
+
+### Code Review
+
+Read specific functions during review:
+
+```bash
+curd read "src/security.rs::encrypt"
+```
+
+### Documentation
+
+Extract symbol signatures for docs:
+
+```bash
+curd read "src/api.rs::create_user"
+```
+
+### Verification
+
+Verify code after edits:
+
+```bash
+curd workspace begin
+curd edit "src/lib.rs::init" --action upsert --code "..."
+curd read "src/lib.rs::init"  # Verify changes
+curd workspace commit
+```
+
+### Learning Codebase
+
+Explore unknown code:
+
+```bash
+curd search "authentication"
+curd read "src/auth.rs::authenticate_user"
+curd graph "src/auth.rs::authenticate_user"
+```
+
+## Related Commands
+
+- [`curd search`](/cli/search) - Find symbols to read
+- [`curd graph`](/cli/graph) - Explore symbol dependencies
+- [`curd edit`](/cli/edit) - Mutate symbols
+- [`curd doctor`](/cli/doctor) - Build symbol index
+
+## Troubleshooting
+
+### Symbol Not Found
+
+Check if indexed:
+
+```bash
+curd doctor
+curd search <symbol_name>
+curd read "<uri_from_search>"
+```
+
+### Parse Error
+
+File may have syntax errors:
+
+```bash
+curd doctor --report-out report.json
+cat report.json | jq '.findings'
+```
+
+### Wrong Symbol Returned
+
+Use more specific URI:
+
+```bash
+# Ambiguous
+curd read "src/lib.rs::new"
+
+# Specific
+curd read "src/lib.rs::User::new"
+```
+
+### File Not Found
+
+Verify path is relative to workspace root:
+
+```bash
+curd read src/main.rs  # Correct
+curd read ./src/main.rs  # May fail
+curd read /absolute/path/src/main.rs  # May fail
+```

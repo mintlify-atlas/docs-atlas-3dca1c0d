@@ -1,0 +1,438 @@
+---
+title: curd run
+description: Run, check, or compile .curd scripts
+---
+
+Execute, validate, or compile `.curd` script source files into plan artifacts.
+
+## Usage
+
+```bash
+curd run <action> <script> [options]
+```
+
+or
+
+```bash
+curd run <script> [options]
+```
+
+## Description
+
+The `run` command manages `.curd` script lifecycle:
+
+- **Execute** - Run scripts directly (default action)
+- **Check** - Validate scripts and analyze impact without executing
+- **Compile** - Build plan artifacts for governed execution
+
+`.curd` scripts are the source format for repeatable workflows. See [Scripts and Plans](/concepts/scripts-and-plans) for details.
+
+## Actions
+
+### Execute (Default)
+
+```bash
+curd run <script>
+```
+
+Directly executes the script.
+
+### Check
+
+```bash
+curd run check <script>
+```
+
+Validates the script and reports:
+- Compilation success/failure
+- Resolved mutation targets
+- Graph-adjacent impact
+- Conflict risks
+- Session requirements
+- Suggested safeguards
+
+### Compile
+
+```bash
+curd run compile <script> [--out <path>]
+```
+
+Compiles the script into a plan artifact for later execution.
+
+## Arguments
+
+<ParamField path="action" type="string">
+  Action to perform: `check` or `compile` (if omitted, executes script)
+</ParamField>
+
+<ParamField path="script" type="string" required>
+  Path to `.curd` script file
+</ParamField>
+
+## Options
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+<ParamField path="--arg" type="string[]">
+  Script argument override in `key=value` form. Can be repeated.
+</ParamField>
+
+<ParamField path="--profile" type="string">
+  Profile override for execution
+</ParamField>
+
+<ParamField path="--out" type="PathBuf">
+  Output path for `compile` action (default: `.curd/plans/<id>.json`)
+</ParamField>
+
+## Examples
+
+### Execute a Script
+
+```bash
+# Requires active session if script mutates
+curd workspace begin
+curd run scripts/fix_auth.curd
+curd workspace commit
+```
+
+Output:
+```
+Executing fix_auth.curd...
+  ✓ edit src/auth.rs::validate_token (upsert)
+  ✓ edit src/config.rs::load_config (upsert)
+  ✓ test nodes (passed)
+
+Script execution: SUCCESS
+```
+
+### Check a Script
+
+```bash
+curd run check scripts/refactor_api.curd
+```
+
+Output:
+```
+Script: scripts/refactor_api.curd
+Profile: supervised
+Explainability:
+  Refactor API authentication to use new token format
+
+Session Required: Yes
+Compiled Nodes: 5
+
+Mutation Targets:
+  • src/api.rs::authenticate
+  • src/api.rs::verify_token
+  • src/auth.rs::TokenValidator::validate
+
+Target Reports:
+  src/api.rs::authenticate
+    Callers: 8 (including src/handlers.rs::login)
+    Callees: 3 (including src/auth.rs::verify_token)
+
+Direct Conflicts: None
+
+Suggested Safeguards:
+  • Open workspace session before execution
+  • Run semantic integrity tests after commit
+  • Review callers graph for authentication changes
+
+Status: OK
+```
+
+### Compile a Script
+
+```bash
+curd run compile scripts/migration.curd
+```
+
+Output:
+```
+Compiling migration.curd...
+Plan ID: 7f3a9b2c-...
+Node count: 12
+Output: .curd/plans/7f3a9b2c-....json
+
+Compilation: SUCCESS
+```
+
+Custom output path:
+
+```bash
+curd run compile scripts/migration.curd --out plans/migration-v2.json
+```
+
+### Pass Script Arguments
+
+Script with arguments:
+
+```curd
+# scripts/update_symbol.curd
+arg target_uri: string
+arg new_impl: string = "default implementation"
+
+edit uri=$target_uri action="upsert" code=$new_impl
+```
+
+Run with arguments:
+
+```bash
+curd workspace begin
+
+curd run scripts/update_symbol.curd \
+  --arg target_uri="src/lib.rs::process" \
+  --arg new_impl="pub fn process() { println!(\"Updated\"); }"
+
+curd workspace commit
+```
+
+### Override Profile
+
+```bash
+curd run scripts/safe_refactor.curd --profile supervised
+```
+
+### Check with Arguments
+
+```bash
+curd run check scripts/parameterized.curd \
+  --arg file="src/auth.rs" \
+  --arg function="validate"
+```
+
+## Script Example
+
+```curd
+# scripts/fix_auth.curd
+
+# explain: Tighten auth validation without changing public API
+# why: Downstream callers depend on function signature
+# risk: Auth and session modules are tightly connected
+
+use session required
+use profile supervised
+
+arg strict_mode: bool = true
+
+let new_validation = """
+pub fn validate_token(token: &str) -> Result<bool, AuthError> {
+    if token.is_empty() {
+        return Err(AuthError::EmptyToken);
+    }
+    // New validation logic
+    Ok(true)
+}
+"""
+
+atomic {
+    edit uri="src/auth.rs::validate_token" action="upsert" code=$new_validation
+    test scope="nodes" strict=$strict_mode
+}
+```
+
+Run:
+
+```bash
+curd run check scripts/fix_auth.curd
+curd workspace begin
+curd run scripts/fix_auth.curd
+curd workspace commit
+```
+
+## Script Lifecycle
+
+### 1. Author `.curd` Script
+
+Write human-readable workflow:
+
+```curd
+use session required
+
+let code = """..."""
+edit uri="src/lib.rs::fn" action="upsert" code=$code
+```
+
+### 2. Check Impact
+
+```bash
+curd run check script.curd
+```
+
+Analyze without executing.
+
+### 3. Compile to Plan
+
+```bash
+curd run compile script.curd
+```
+
+Generate governed execution artifact.
+
+### 4. Execute
+
+```bash
+curd workspace begin
+curd run script.curd
+curd workspace commit
+```
+
+or execute the compiled plan:
+
+```bash
+curd workspace begin
+curd plan impl <plan-id> --session <session-id>
+curd workspace commit
+```
+
+## Session Requirements
+
+Scripts that mutate code **require** an active workspace session:
+
+```bash
+# Correct
+curd workspace begin
+curd run mutating-script.curd
+curd workspace commit
+
+# Error
+curd run mutating-script.curd
+# Error: SESSION_REQUIRED: Script contains mutating operations
+```
+
+Non-mutating scripts (read-only) don't require a session:
+
+```bash
+curd run read-only-analysis.curd
+```
+
+## MCP/API Usage
+
+### Execute Script
+
+```json
+{
+  "tool": "run_script",
+  "args": {
+    "script_path": "scripts/fix_auth.curd",
+    "arg_overrides": {
+      "strict_mode": true
+    }
+  }
+}
+```
+
+### Check Script
+
+```json
+{
+  "tool": "check_script",
+  "args": {
+    "script_path": "scripts/refactor.curd"
+  }
+}
+```
+
+### Compile Script
+
+```json
+{
+  "tool": "compile_script",
+  "args": {
+    "script_path": "scripts/migration.curd",
+    "out": "plans/migration.json"
+  }
+}
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Script executed/checked/compiled successfully |
+| 1 | Script failed (syntax error, execution error, etc.) |
+
+## Error Handling
+
+### Script Not Found
+
+```
+Error: failed to read script scripts/missing.curd: No such file
+```
+
+Verify path is correct.
+
+### Syntax Error
+
+```
+Error: failed to parse scripts/broken.curd:
+  Line 5: unexpected token 'edi' (did you mean 'edit'?)
+```
+
+Fix syntax and retry.
+
+### No Active Session
+
+```
+Error: SESSION_REQUIRED: Script contains mutating operations
+```
+
+Wrap in session:
+
+```bash
+curd workspace begin
+curd run script.curd
+curd workspace commit
+```
+
+### Argument Missing
+
+```
+Error: Required argument 'target_uri' not provided
+```
+
+Provide via `--arg`:
+
+```bash
+curd run script.curd --arg target_uri="src/lib.rs::fn"
+```
+
+## Related Commands
+
+- [`curd plan`](/cli/plan) - Manage and execute compiled plan artifacts
+- [`curd workspace`](/cli/workspace) - Manage sessions
+- [`curd test`](/cli/test) - Validate script changes
+
+## Troubleshooting
+
+### Script Extension Error
+
+```
+Error: script must use the .curd extension
+```
+
+Rename file:
+
+```bash
+mv script.txt script.curd
+```
+
+### Compilation Failed
+
+```bash
+curd run check script.curd
+# See detailed error
+```
+
+Fix issues and recompile.
+
+### Execution Timeout
+
+Increase timeout in script:
+
+```curd
+use timeout 120000  # 120 seconds
+```

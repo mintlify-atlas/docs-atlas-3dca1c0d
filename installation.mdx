@@ -1,0 +1,220 @@
+---
+title: Installation
+description: Install CURD via native packages, language bindings, or containers
+---
+
+# Installation
+
+CURD is distributed via native OS packages, language-bound wrappers, and container images. Choose the installation method that best fits your workflow.
+
+## Native OS Package Managers
+
+Native packages provide the best performance and integrate directly with your system.
+
+### macOS / Linux
+
+<CodeGroup>
+```bash Homebrew
+brew tap aerospeedsta/curd && brew install curd
+```
+
+```bash Verify installation
+curd --version
+```
+</CodeGroup>
+
+### Windows
+
+<CodeGroup>
+```powershell Winget
+winget install curd
+```
+
+```powershell Scoop
+scoop bucket add curd https://github.com/aerospeedsta/curd-scoop.git
+scoop install curd
+```
+</CodeGroup>
+
+### Linux Distributions
+
+<CodeGroup>
+```bash Arch Linux (AUR)
+paru -S curd-bin
+```
+
+```bash Debian / Ubuntu (APT)
+# Download .deb from GitHub Releases
+sudo dpkg -i curd_amd64.deb
+```
+
+```bash Fedora / RHEL (DNF)
+# Download .rpm from GitHub Releases
+sudo rpm -i curd_x86_64.rpm
+```
+</CodeGroup>
+
+<Note>
+For Debian/Ubuntu and Fedora/RHEL, download the appropriate package from the [GitHub Releases](https://github.com/aerospeedsta/curd/releases) page.
+</Note>
+
+## Wrapper Launchers (Instant Run)
+
+Run CURD instantly without system-level installation using language wrappers. These are perfect for trying CURD or running it in ephemeral environments.
+
+<CodeGroup>
+```bash Python (via uvx)
+uvx --from curd-python curd --version
+```
+
+```bash Node.js (via bunx)
+bunx --bun curd-node --version
+```
+</CodeGroup>
+
+<Tip>
+Wrapper launchers are great for CI/CD pipelines or when you don't want to install CURD system-wide.
+</Tip>
+
+## Language Bindings
+
+Install CURD as a library dependency in your Python or Node.js projects.
+
+### Python
+
+<CodeGroup>
+```bash pip
+pip install curd-python
+```
+
+```bash uv
+uv pip install curd-python
+```
+
+```python Usage
+from curd import Client
+
+client = Client()
+result = client.search("alpha")
+```
+</CodeGroup>
+
+### Node.js
+
+<CodeGroup>
+```bash npm
+npm install curd-node
+```
+
+```bash bun
+bun install curd-node
+```
+
+```javascript Usage
+import { Client } from 'curd-node';
+
+const client = new Client();
+const result = await client.search('alpha');
+```
+</CodeGroup>
+
+## Containerized MCP
+
+Serve the CURD Model Context Protocol (MCP) server via Docker for isolated or remote usage.
+
+```bash Docker
+docker run -it --rm -v $(pwd):/workspace aerospeedsta/curd:latest
+```
+
+<Warning>
+The Docker container requires mounting your workspace as a volume. Ensure your code is accessible at `/workspace` inside the container.
+</Warning>
+
+## Building from Source
+
+For development or if you need the latest unreleased changes:
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/aerospeedsta/curd.git
+    cd curd
+    ```
+  </Step>
+  
+  <Step title="Build with Cargo">
+    ```bash
+    cargo build --release
+    ```
+    
+    The binary will be available at `target/release/curd`
+  </Step>
+  
+  <Step title="Optional: Install to PATH">
+    ```bash
+    cargo install --path .
+    ```
+  </Step>
+</Steps>
+
+### Language Binding Builds
+
+<CodeGroup>
+```bash Python binding
+cd curd-python
+uv pip install .
+```
+
+```bash Node binding
+cd curd-node
+bun install
+```
+</CodeGroup>
+
+## Installation Summary
+
+| Method | Use Case | Command |
+| :--- | :--- | :--- |
+| **Homebrew** | macOS/Linux users | `brew install curd` |
+| **Winget** | Windows users | `winget install curd` |
+| **Scoop** | Windows power users | `scoop install curd` |
+| **AUR** | Arch Linux | `paru -S curd-bin` |
+| **APT** | Debian/Ubuntu | `dpkg -i curd_amd64.deb` |
+| **DNF** | Fedora/RHEL | `rpm -i curd_x86_64.rpm` |
+| **uvx** | Instant Python run | `uvx --from curd-python curd` |
+| **bunx** | Instant Node run | `bunx --bun curd-node` |
+| **pip** | Python projects | `pip install curd-python` |
+| **npm** | Node.js projects | `npm install curd-node` |
+| **Docker** | Containerized MCP | `docker run aerospeedsta/curd` |
+
+## Verify Installation
+
+After installing, verify CURD is working correctly:
+
+```bash
+curd --version
+```
+
+You should see output like:
+
+```
+CURD v0.7.1-beta
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Initialize your first project and run your first workflow
+  </Card>
+  <Card title="Configuration" icon="gear" href="/cli/settings">
+    Learn about profiles, runtime ceilings, and settings.toml
+  </Card>
+</CardGroup>
+
+## Manual Downloads
+
+For manual pre-compiled binaries and advanced setup options, visit:
+
+- [GitHub Releases](https://github.com/aerospeedsta/curd/releases)
+- [Official Setup Guide](https://curd.aerospeedsta.dev/setup)

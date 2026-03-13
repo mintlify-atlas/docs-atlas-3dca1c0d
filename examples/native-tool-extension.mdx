@@ -1,0 +1,512 @@
+---
+title: Native Tool Extension (.curdt)
+description: Package custom native tools as signed CURD extensions
+---
+
+Native tool extensions allow you to add custom executables to CURD's tool ecosystem. They package binaries with manifests and metadata into signed `.curdt` archives.
+
+## Overview
+
+A `.curdt` (CURD Tool) extension contains:
+
+- Native executable (binary or script)
+- Manifest with tool schema and metadata
+- Cryptographic signature for verification
+- Documentation for agent and human usage
+
+<Info>
+  This example demonstrates a reference tool for third-party extension authors.
+</Info>
+
+## Use Cases
+
+<CardGroup cols={2}>
+  <Card title="Custom Integrations" icon="plug">
+    Bridge CURD with proprietary systems or internal tools.
+  </Card>
+  
+  <Card title="Specialized Analysis" icon="chart-line">
+    Add domain-specific code analysis or metrics collection.
+  </Card>
+  
+  <Card title="External Services" icon="cloud">
+    Connect to APIs, databases, or cloud services from CURD workflows.
+  </Card>
+  
+  <Card title="Development Tools" icon="screwdriver-wrench">
+    Package linters, formatters, or build tools as first-class CURD tools.
+  </Card>
+</CardGroup>
+
+## Package Structure
+
+A `.curdt` package contains:
+
+```
+payload/
+└── bin/
+    └── curd-demo-tool    # Executable (binary or script)
+```
+
+The manifest defines:
+
+- Package metadata and version
+- Tool schema and parameters
+- Protocol specification
+- Agent usage guidance
+- Cryptographic signature
+
+## Runtime Contract
+
+The executable **must**:
+
+1. Read exactly one JSON object from `stdin`
+2. Emit exactly one JSON object on `stdout`
+3. Avoid extra stdout logging or framing
+4. Exit with code 0 on success
+
+<Warning>
+  Do not write logs, debug output, or progress indicators to stdout. Use stderr for diagnostics.
+</Warning>
+
+### Example Tool Implementation
+
+The reference `tool.py` demonstrates the protocol:
+
+```python
+#!/usr/bin/env python3
+
+import json
+import sys
+
+def main() -> int:
+    # 1. Read JSON request from stdin
+    request = json.load(sys.stdin)
+    raw = str(request.get("input", ""))
+    
+    # 2. Process the request
+    response = {
+        "ok": True,
+        "tool": "curd_demo_tool",
+        "input": raw,
+        "length": len(raw),
+        "normalized": raw.strip().lower(),
+    }
+    
+    # 3. Emit JSON response on stdout
+    json.dump(response, sys.stdout)
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+Test the tool:
+
+```bash
+printf '{"input":"Auth"}' | python3 tool.py
+# Output: {"ok":true,"tool":"curd_demo_tool","input":"Auth","length":4,"normalized":"auth"}
+```
+
+## Manifest Template
+
+The complete manifest structure:
+
+```json
+{
+  "manifest": {
+    "schema_version": 1,
+    "package_id": "curd-demo-toolkit",
+    "version": "0.1.0",
+    "kind": "tool",
+    "signer_pubkey_hex": "REPLACE_WITH_ED25519_PUBKEY_HEX",
+    "description": "Signed demo CURD tool plugin package",
+    "files": [
+      {
+        "path": "bin/curd-demo-tool",
+        "sha256": "REPLACE_WITH_SHA256",
+        "size": 2048,
+        "executable": true
+      }
+    ],
+    "tool": {
+      "tool_name": "curd_demo_tool",
+      "executable_path": "bin/curd-demo-tool",
+      "default_args": [],
+      "protocol": "json_stdio_v1",
+      "agent_usage": "Send one JSON object on stdin and consume one JSON object from stdout. Use this demo tool to validate custom native tool packaging and CURD-side invocation.",
+      "review_guidance": "Reviewers should check argument semantics, downstream effects, and whether the tool should be callable by non-human profiles.",
+      "downstream_impact": "Returns derived metadata only in this sample. Replace with real side effects only after policy review.",
+      "description": "Reference native tool plugin for CURD extension authors.",
+      "parameters": [
+        {
+          "name": "input",
+          "kind": "string",
+          "description": "Input text that the tool should summarize.",
+          "required": true
+        }
+      ],
+      "examples": [
+        {
+          "label": "Summarize a token",
+          "arguments": {
+            "input": "auth"
+          }
+        }
+      ]
+    },
+    "language": null
+  },
+  "payload_files": [
+    {
+      "path": "bin/curd-demo-tool",
+      "content_b64": "REPLACE_WITH_BASE64_PAYLOAD",
+      "executable": true
+    }
+  ],
+  "signature_hex": "REPLACE_WITH_SIGNATURE_OVER_MANIFEST_JSON"
+}
+```
+
+## Tool Configuration
+
+The `tool` section defines how CURD invokes and documents the tool:
+
+<ResponseField name="tool_name" type="string" required>
+  Unique tool identifier. Cannot conflict with built-in CURD tools.
+</ResponseField>
+
+<ResponseField name="executable_path" type="string" required>
+  Path to the executable within the package payload.
+</ResponseField>
+
+<ResponseField name="protocol" type="string" required>
+  Communication protocol. Currently only `"json_stdio_v1"` is supported.
+</ResponseField>
+
+<ResponseField name="agent_usage" type="string" required>
+  Guidance for AI agents on when and how to use this tool.
+</ResponseField>
+
+<ResponseField name="review_guidance" type="string" required>
+  Instructions for humans reviewing agent tool usage.
+</ResponseField>
+
+<ResponseField name="downstream_impact" type="string" required>
+  Description of side effects and what the tool modifies.
+</ResponseField>
+
+<ResponseField name="parameters" type="array" required>
+  Array of parameter definitions with:
+  - `name`: Parameter identifier
+  - `kind`: Type (`string`, `number`, `boolean`, `object`, `array`)
+  - `description`: Human-readable explanation
+  - `required`: Whether the parameter is mandatory
+</ResponseField>
+
+<ResponseField name="examples" type="array" required>
+  Example invocations showing typical usage patterns.
+</ResponseField>
+
+## Authoring Workflow
+
+<Steps>
+  <Step title="Write the executable">
+    Create a script or binary that follows the stdio protocol:
+    
+    ```python
+    #!/usr/bin/env python3
+    import json
+    import sys
+    
+    def main():
+        request = json.load(sys.stdin)
+        # Process request
+        response = {"result": "...", "ok": True}
+        json.dump(response, sys.stdout)
+        return 0
+    
+    if __name__ == "__main__":
+        raise SystemExit(main())
+    ```
+    
+    Or compile a native binary in Rust, Go, C, etc.
+  </Step>
+  
+  <Step title="Place it in the payload">
+    Create the payload structure:
+    
+    ```bash
+    mkdir -p payload/bin
+    cp tool.py payload/bin/curd-demo-tool
+    chmod +x payload/bin/curd-demo-tool
+    ```
+  </Step>
+  
+  <Step title="Fill out the manifest template">
+    Update `manifest.template.json`:
+    
+    - Set your `package_id` and `version`
+    - Define `tool_name` (must be unique)
+    - Specify `parameters` schema
+    - Write clear `agent_usage` guidance
+    - Document `downstream_impact`
+    - Add usage `examples`
+    - Include your signing public key
+    
+    Calculate file hash:
+    ```bash
+    shasum -a 256 payload/bin/curd-demo-tool
+    ```
+  </Step>
+  
+  <Step title="Package and sign">
+    Create the signed `.curdt` archive:
+    
+    ```bash
+    curd-plugin-pack \
+      --manifest manifest.template.json \
+      --payload payload/ \
+      --output curd-demo-toolkit.curdt \
+      --sign-key ~/.curd/signing-key.pem
+    ```
+  </Step>
+  
+  <Step title="Add trust for the signing key">
+    Users must trust your key:
+    
+    ```bash
+    curd plugin trust add \
+      --pubkey-hex YOUR_ED25519_PUBKEY_HEX \
+      --label "Demo Toolkit Author"
+    ```
+  </Step>
+  
+  <Step title="Install the extension">
+    Install the `.curdt` package:
+    
+    ```bash
+    curd plugin-tool add curd-demo-toolkit.curdt
+    ```
+    
+    CURD will:
+    - Verify the signature
+    - Validate file hashes
+    - Extract to plugin directory
+    - Register the tool
+  </Step>
+</Steps>
+
+## Tool Discovery and Usage
+
+Once installed, tools are available system-wide:
+
+```bash
+# List installed tool extensions
+curd plugin-tool list
+
+# Show tool documentation
+curd plugin-tool doc curd_demo_tool
+
+# Invoke the tool
+curd tool curd_demo_tool input="authentication"
+```
+
+From `.curd` scripts:
+
+```curd
+# Use the custom tool in a workflow
+arg target: string = "auth"
+
+let result = curd_demo_tool input=$target
+
+sequence validate {
+  search $result.normalized root="."
+  graph $result.normalized depth=2 root="."
+}
+```
+
+## Agent Integration
+
+The `agent_usage` field guides AI agents:
+
+```json
+"agent_usage": "Send one JSON object on stdin and consume one JSON object from stdout. Use this demo tool to validate custom native tool packaging and CURD-side invocation."
+```
+
+Agents will:
+
+1. Read the tool schema from the manifest
+2. Understand parameters and types
+3. See example invocations
+4. Know when to use the tool based on `agent_usage`
+5. Consider `downstream_impact` before calling
+
+Review guidance helps humans oversee agent tool usage:
+
+```json
+"review_guidance": "Reviewers should check argument semantics, downstream effects, and whether the tool should be callable by non-human profiles."
+```
+
+## Security Considerations
+
+<Warning>
+  Native tool extensions execute arbitrary code. Only install tools from trusted sources.
+</Warning>
+
+Security measures:
+
+<CardGroup cols={2}>
+  <Card title="Signatures" icon="signature">
+    Every `.curdt` package is cryptographically signed with Ed25519.
+  </Card>
+  
+  <Card title="Trust Management" icon="shield-check">
+    Users explicitly trust signing keys before installation.
+  </Card>
+  
+  <Card title="File Integrity" icon="fingerprint">
+    SHA256 hashes verified at install and runtime.
+  </Card>
+  
+  <Card title="Policy Enforcement" icon="gavel">
+    Profile settings can restrict which tools agents can invoke.
+  </Card>
+</CardGroup>
+
+### Policy Configuration
+
+Control tool access in `settings.toml`:
+
+```toml
+[profiles.restricted_agent]
+allowed_tools = [
+  "search",
+  "read",
+  "graph",
+  # Only allow specific plugin tools
+  "curd_demo_tool"
+]
+
+[policy.exec]
+# Restrict plugin tool execution
+allow_plugin_tools = true
+plugin_tool_allowlist = ["curd_demo_tool"]
+plugin_tool_blocklist = ["dangerous_tool"]
+```
+
+## Building with Makefile
+
+Reference Makefile for testing:
+
+```makefile
+PYTHON ?= python3
+
+.PHONY: package test
+
+test:
+	@printf '{"input":"Auth"}' | $(PYTHON) tool.py
+
+package:
+	@echo "Copy tool.py into payload/bin/curd-demo-tool and package with curd-plugin-pack."
+```
+
+Usage:
+
+```bash
+make test     # Test the tool locally
+make package  # Instructions for packaging
+```
+
+## Protocol Notes
+
+### Input Format
+
+CURD sends:
+
+```json
+{
+  "parameter_name": "value",
+  "another_param": 42
+}
+```
+
+### Output Format
+
+Tool should respond:
+
+```json
+{
+  "ok": true,
+  "result": "...",
+  "any_other_fields": "..."
+}
+```
+
+Or on error:
+
+```json
+{
+  "ok": false,
+  "error": "Description of what went wrong"
+}
+```
+
+### Best Practices
+
+<AccordionGroup>
+  <Accordion title="Single JSON exchange">
+    One request in, one response out. No streaming or multiple messages.
+  </Accordion>
+  
+  <Accordion title="Use stderr for logs">
+    Write diagnostic output to stderr, never stdout. Stdout is reserved for JSON response.
+  </Accordion>
+  
+  <Accordion title="Fail gracefully">
+    Always return valid JSON, even on error. Include `"ok": false` and an `"error"` message.
+  </Accordion>
+  
+  <Accordion title="Document side effects">
+    Be explicit about what your tool modifies in `downstream_impact`.
+  </Accordion>
+  
+  <Accordion title="Validate inputs">
+    Check all required parameters and return clear error messages for invalid input.
+  </Accordion>
+</AccordionGroup>
+
+## Restrictions
+
+<Warning>
+  **Reserved Names**: Native plugin tools cannot use CURD's built-in tool names (`search`, `read`, `edit`, `graph`, `workspace`, etc.).
+</Warning>
+
+<Warning>
+  **Payload Boundaries**: The executable path must stay inside the package payload. No absolute paths or escaping the plugin directory.
+</Warning>
+
+<Info>
+  **Protocol Stability**: Currently only `json_stdio_v1` is supported. Future versions may add streaming or gRPC protocols.
+</Info>
+
+## Distribution
+
+Options for sharing your `.curdt` extension:
+
+- **GitHub Releases**: Publish signed packages as release artifacts
+- **Internal Registry**: Host on your company's package repository
+- **Direct Sharing**: Distribute `.curdt` files directly to users
+- **Plugin Marketplace**: Future CURD versions may include centralized discovery
+
+## Related Documentation
+
+<CardGroup cols={2}>
+  <Card title="Language Extension" icon="puzzle-piece" href="/examples/language-extension">
+    Package Tree-sitter grammars as `.curdl` extensions
+  </Card>
+  
+  <Card title="Tree-sitter Grammar" icon="code-branch" href="/examples/tree-sitter-grammar">
+    Build grammars for code intelligence
+  </Card>
+</CardGroup>

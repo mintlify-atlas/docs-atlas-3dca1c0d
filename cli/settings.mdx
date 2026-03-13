@@ -1,0 +1,413 @@
+---
+title: Configuration Settings
+description: Manage CURD workspace configuration via settings.toml
+---
+
+Configure CURD workspace behavior, profiles, policies, and build adapters through `settings.toml`.
+
+## Configuration File
+
+CURD reads configuration from:
+
+```
+.curd/settings.toml
+```
+
+Alternatively, some projects use:
+
+```
+.curd/curd.toml
+```
+
+Generated automatically by [`curd init`](/cli/init).
+
+## CLI Management
+
+Manage configuration via CLI:
+
+```bash
+curd config <subcommand>
+```
+
+Alias: `curd cfg`
+
+### Show Configuration
+
+```bash
+curd config show
+```
+
+Displays current configuration in TOML format.
+
+### Set Configuration Value
+
+```bash
+curd config set <key> <value>
+```
+
+<ParamField path="key" type="string" required>
+  Dotted key path (e.g., `index.mode`, `profiles.default.role`)
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  Value to set (parsed as JSON or string)
+</ParamField>
+
+Example:
+
+```bash
+curd config set index.mode full
+curd config set profiles.supervised.capabilities '["lookup","read"]'
+```
+
+### Unset Configuration Value
+
+```bash
+curd config unset <key>
+```
+
+Example:
+
+```bash
+curd config unset build.adapters.custom
+```
+
+## Configuration Sections
+
+### Runtime
+
+Controls runtime behavior and capability ceiling.
+
+```toml
+[runtime]
+ceiling = "full"  # or "lite"
+```
+
+<ParamField path="ceiling" type="string" default="full">
+  Runtime ceiling: `full` or `lite`
+  
+  - `full`: All features enabled
+  - `lite`: Restricted to core operations (search, read, edit, graph)
+</ParamField>
+
+See [Runtime Modes](/cli/runtime-modes) for details.
+
+### Index
+
+Controls symbol indexing behavior.
+
+```toml
+[index]
+mode = "lazy"                # "lazy" or "full"
+scope = "auto"               # "auto" or "forced"
+max_file_size = 1048576      # bytes (1MB)
+large_file_policy = "skeleton"  # "skip", "skeleton", "full"
+execution = "multithreaded"  # "singlethreaded", "multithreaded", "multiprocess"
+chunk_size = 100             # for multiprocess mode
+```
+
+<ParamField path="mode" type="string" default="lazy">
+  Index mode:
+  - `lazy`: Index only changed files (fast, incremental)
+  - `full`: Reindex all files (complete, slower)
+</ParamField>
+
+<ParamField path="scope" type="string" default="auto">
+  Index scope:
+  - `auto`: Smart file selection
+  - `forced`: Index everything regardless of cache
+</ParamField>
+
+<ParamField path="max_file_size" type="u64" default="1048576">
+  Maximum file size in bytes to index (default 1MB)
+</ParamField>
+
+<ParamField path="large_file_policy" type="string" default="skeleton">
+  How to handle large files:
+  - `skip`: Don't index
+  - `skeleton`: Index top-level symbols only
+  - `full`: Index completely (may be slow)
+</ParamField>
+
+<ParamField path="execution" type="string" default="multithreaded">
+  Indexing execution model:
+  - `singlethreaded`: Sequential
+  - `multithreaded`: Parallel threads
+  - `multiprocess`: Worker processes (best for large codebases)
+</ParamField>
+
+<ParamField path="chunk_size" type="usize" default="100">
+  Files per chunk in multiprocess mode
+</ParamField>
+
+### Profiles
+
+Define actor profiles with specific capabilities.
+
+```toml
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+]
+session_required_for_change = true
+promotion = "forbidden"
+
+[profiles.supervised]
+role = "supervised_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+    "plan.execute",
+    "review.run",
+]
+session_required_for_change = true
+promotion = "approval_required"
+
+[profiles.autonomous]
+role = "autonomous_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.commit",
+    "exec.task",
+    "exec.command",
+    "plan.execute",
+]
+session_required_for_change = false
+promotion = "auto"
+```
+
+See [Profiles](/cli/profiles) for detailed capability documentation.
+
+### Policy
+
+Define security and access policies.
+
+```toml
+[policy.paths]
+allow = ["**"]
+deny = [
+    ".curd/**",
+    ".git/**",
+    "secrets/**",
+    "*.key",
+    "credentials.json",
+]
+
+[policy.exec]
+allow_background = false
+timeout_ms = 30000
+max_output_bytes = 1048576
+cwd_must_be_workspace_root = true
+```
+
+<ParamField path="policy.paths.allow" type="string[]" default='["**"]'>
+  Glob patterns for allowed file access
+</ParamField>
+
+<ParamField path="policy.paths.deny" type="string[]">
+  Glob patterns for denied file access (takes precedence over allow)
+</ParamField>
+
+<ParamField path="policy.exec.allow_background" type="bool" default="false">
+  Allow background process execution
+</ParamField>
+
+<ParamField path="policy.exec.timeout_ms" type="u64" default="30000">
+  Execution timeout in milliseconds
+</ParamField>
+
+<ParamField path="policy.exec.max_output_bytes" type="u64" default="1048576">
+  Maximum output size for shell commands
+</ParamField>
+
+<ParamField path="policy.exec.cwd_must_be_workspace_root" type="bool" default="true">
+  Require commands to run from workspace root
+</ParamField>
+
+### Build Adapters
+
+Define custom build system adapters.
+
+```toml
+[build.adapters.cargo]
+detect_files = ["Cargo.toml"]
+steps = [
+    ["cargo", "build"],
+]
+
+[build.adapters.custom]
+detect_files = ["custom.build"]
+steps = [
+    ["custom-build", "compile"],
+    ["custom-build", "test"],
+]
+```
+
+<ParamField path="build.adapters.<name>.detect_files" type="string[]" required>
+  Files that indicate this build system (for auto-detection)
+</ParamField>
+
+<ParamField path="build.adapters.<name>.steps" type="string[][]" required>
+  Build commands to execute (each step is [command, ...args])
+</ParamField>
+
+## Example: Complete Configuration
+
+```toml
+# .curd/settings.toml
+
+[runtime]
+ceiling = "full"
+
+[index]
+mode = "lazy"
+scope = "auto"
+max_file_size = 2097152  # 2MB
+large_file_policy = "skeleton"
+execution = "multiprocess"
+chunk_size = 200
+
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+]
+session_required_for_change = true
+promotion = "forbidden"
+
+[profiles.ci]
+role = "ci_agent"
+capabilities = ["lookup", "read", "exec.task"]
+session_required_for_change = false
+promotion = "forbidden"
+
+[policy.paths]
+allow = ["**"]
+deny = [
+    ".curd/**",
+    ".git/**",
+    "secrets/**",
+    "*.env",
+    "credentials.json",
+]
+
+[policy.exec]
+allow_background = false
+timeout_ms = 60000
+max_output_bytes = 5242880  # 5MB
+cwd_must_be_workspace_root = true
+
+[build.adapters.cargo]
+detect_files = ["Cargo.toml"]
+steps = [["cargo", "build"]]
+
+[build.adapters.npm]
+detect_files = ["package.json"]
+steps = [["npm", "run", "build"]]
+```
+
+## MCP/API Usage
+
+### Show Config
+
+```json
+{
+  "tool": "config",
+  "args": {
+    "action": "show"
+  }
+}
+```
+
+### Set Config Value
+
+```json
+{
+  "tool": "config",
+  "args": {
+    "action": "set",
+    "key": "index.mode",
+    "value": "full"
+  }
+}
+```
+
+### Unset Config Value
+
+```json
+{
+  "tool": "config",
+  "args": {
+    "action": "unset",
+    "key": "build.adapters.custom"
+  }
+}
+```
+
+## Related Commands
+
+- [`curd init`](/cli/init) - Initialize configuration
+- [`curd doctor`](/cli/doctor) - Test index configuration
+
+## Troubleshooting
+
+### Configuration Not Loading
+
+Verify file exists:
+
+```bash
+ls -la .curd/settings.toml
+```
+
+Check syntax:
+
+```bash
+curd config show
+```
+
+### Invalid TOML Syntax
+
+```
+Error: Failed to parse settings.toml: unexpected character at line 15
+```
+
+Validate TOML:
+
+```bash
+toml-cli check .curd/settings.toml
+```
+
+### Profile Not Found
+
+```bash
+curd config show | grep -A5 "[profiles.myprofile]"
+```
+
+Add if missing:
+
+```bash
+curd config set profiles.myprofile.role "custom_agent"
+curd config set profiles.myprofile.capabilities '["lookup","read"]'
+```

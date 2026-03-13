@@ -1,0 +1,297 @@
+---
+title: Tree-sitter Grammar Reference
+description: Reference grammar scaffold for CURD language extensions
+---
+
+The `tree-sitter-curd` example is a reference grammar scaffold for the `.curd` script language. It demonstrates how to structure a Tree-sitter grammar for CURD's code intelligence system.
+
+## Overview
+
+This example shows extension authors how to build:
+
+- A Tree-sitter grammar repository
+- CURD symbol queries for code intelligence
+- A matching `.curdl` package layout
+
+<Note>
+  This is a reference scaffold, not a finished language definition. It demonstrates core patterns that should be expanded for production use.
+</Note>
+
+## Grammar Coverage
+
+The reference grammar supports:
+
+<CardGroup cols={3}>
+  <Card title="Declarations" icon="code">
+    - `arg` - Script arguments
+    - `let` - Variable bindings
+  </Card>
+  
+  <Card title="Values" icon="brackets-curly">
+    - Multiline strings (`"""`)
+    - Numbers, booleans
+    - Arrays and objects
+  </Card>
+  
+  <Card title="Control Flow" icon="diagram-project">
+    - `sequence` - Sequential execution
+    - `parallel` - Concurrent execution  
+    - `atomic` - Transactional blocks
+    - `abort` - Early exit
+  </Card>
+</CardGroup>
+
+## Grammar Definition
+
+The core grammar structure in `grammar.js`:
+
+```javascript
+module.exports = grammar({
+  name: "curd",
+  
+  extras: ($) => [/\s/, $.comment],
+  word: ($) => $.identifier,
+  
+  rules: {
+    source_file: ($) => repeat($._statement),
+    
+    _statement: ($) => choice(
+      $.arg_decl,
+      $.let_decl,
+      $.tool_call,
+      $.sequence_block,
+      $.parallel_block,
+      $.atomic_block,
+      $.abort_stmt
+    ),
+    
+    // Declarations
+    arg_decl: ($) => seq(
+      "arg",
+      field("name", $.identifier),
+      optional(seq(":", field("type", $.identifier))),
+      optional(seq("=", field("value", $._value)))
+    ),
+    
+    let_decl: ($) => seq(
+      "let",
+      field("name", $.identifier),
+      "=",
+      field("value", $._value)
+    ),
+    
+    // Tool invocation
+    tool_call: ($) => seq(
+      field("tool", $.identifier),
+      repeat1(choice($.named_argument, $._value))
+    ),
+    
+    // Control structures
+    sequence_block: ($) => seq(
+      "sequence",
+      optional(field("name", $.identifier)),
+      $.block
+    ),
+    
+    parallel_block: ($) => seq(
+      "parallel",
+      optional(field("name", $.identifier)),
+      $.block
+    ),
+    
+    atomic_block: ($) => seq(
+      "atomic",
+      optional(field("name", $.identifier)),
+      $.block
+    ),
+    
+    // ...
+  }
+});
+```
+
+## Symbol Queries
+
+The `queries/curd.scm` file defines how CURD extracts symbols:
+
+```scheme
+(sequence_block name: (identifier) @name) @def
+(parallel_block name: (identifier) @name) @def
+(atomic_block name: (identifier) @name) @def
+(tool_call tool: (identifier) @name) @stub
+```
+
+This enables CURD to:
+
+- Identify named blocks as definitions (`@def`)
+- Recognize tool calls as references (`@stub`)
+- Build call graphs and dependency trees
+- Power search and navigation
+
+## Example Script
+
+A complete `.curd` script using this grammar:
+
+```curd
+# Refactoring workflow with review
+arg target: symbol
+arg root: path = "."
+
+let backup_name = "backup_branch"
+
+sequence refactor_flow {
+  # Map dependencies
+  search $target root=$root
+  graph $target depth=3 root=$root
+  
+  # Start session
+  workspace action="begin" root=$root
+  
+  atomic safe_refactor {
+    # Apply changes
+    edit $target 
+      action="update"
+      code="""fn improved_impl() {
+        // New implementation
+      }"""
+      root=$root
+    
+    # Verify
+    test all root=$root
+  }
+  
+  # Review and commit
+  session review root=$root
+  session commit root=$root
+}
+```
+
+## Building the Grammar
+
+<Steps>
+  <Step title="Install dependencies">
+    ```bash
+    cd examples/tree-sitter-curd
+    npm install
+    ```
+  </Step>
+  
+  <Step title="Generate the parser">
+    ```bash
+    npm run generate
+    ```
+    
+    This creates the C parser in `src/` that CURD will load.
+  </Step>
+  
+  <Step title="Run tests">
+    ```bash
+    npm test
+    ```
+    
+    Validates the grammar against test cases in `corpus/basic.txt`.
+  </Step>
+  
+  <Step title="Build shared library">
+    ```bash
+    # macOS
+    clang -shared -o libtree-sitter-curd.dylib src/parser.c -I src
+    
+    # Linux
+    gcc -shared -fPIC -o libtree-sitter-curd.so src/parser.c -I src
+    ```
+    
+    The shared library is what CURD loads at runtime.
+  </Step>
+</Steps>
+
+## Package Structure
+
+The grammar repository structure:
+
+```
+tree-sitter-curd/
+├── grammar.js           # Grammar definition
+├── package.json         # npm package metadata
+├── corpus/
+│   └── basic.txt        # Test cases
+├── queries/
+│   ├── curd.scm        # Symbol queries for CURD
+│   └── highlights.scm  # Syntax highlighting
+└── src/
+    └── parser.c        # Generated parser (after npm run generate)
+```
+
+## Integration with CURD
+
+Once built, package the grammar as a `.curdl` extension:
+
+1. Compile the shared library
+2. Copy library to `payload/lib/`
+3. Copy queries to `payload/queries/`
+4. Create manifest (see [Language Extension](/examples/language-extension))
+5. Package and sign with `curd-plugin-pack`
+6. Install via `curd plugin add`
+
+## Why Multiline Strings Matter
+
+`.curd` scripts need ergonomic multiline strings for:
+
+- Code patches and templates
+- Documentation and help text
+- Structured data literals
+- Complex argument values
+
+The grammar handles triple-quoted strings:
+
+```javascript
+multiline_string: () =>
+  token(seq('"""', repeat(choice(/[^"]+/, /"[^"]/ , /""[^"]/)), '"""'))
+```
+
+Example usage:
+
+```curd
+let schema = """
+  type User {
+    id: ID!
+    name: String!
+  }
+"""
+
+edit "schema.graphql" 
+  action="upsert"
+  code=$schema
+```
+
+## Notes for Extension Authors
+
+<AccordionGroup>
+  <Accordion title="Start simple">
+    Begin with core constructs (`arg`, `let`, `tool_call`). Add control flow later.
+  </Accordion>
+  
+  <Accordion title="Define queries early">
+    CURD's code intelligence depends on symbol queries. Design them alongside your grammar.
+  </Accordion>
+  
+  <Accordion title="Test thoroughly">
+    Use Tree-sitter's corpus tests to validate parsing. Include edge cases and error recovery.
+  </Accordion>
+  
+  <Accordion title="Consider LSP integration">
+    Plan for language server features (completion, diagnostics, hover) from the start.
+  </Accordion>
+</AccordionGroup>
+
+## Related Documentation
+
+<CardGroup cols={2}>
+  <Card title="Language Extension" icon="puzzle-piece" href="/examples/language-extension">
+    Package this grammar as a `.curdl` extension
+  </Card>
+  
+  <Card title="Native Tool Extension" icon="wrench" href="/examples/native-tool-extension">
+    Create custom tools with `.curdt` packages
+  </Card>
+</CardGroup>

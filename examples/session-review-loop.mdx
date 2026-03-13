@@ -1,0 +1,122 @@
+---
+title: Session Review Loop
+description: Safe local mutation workflow with review before commit
+---
+
+The session review loop is the safest local workflow for both humans and supervised agents. It ensures that code changes are staged in shadow state, reviewed, and only then committed to the live workspace.
+
+## Overview
+
+This workflow demonstrates CURD's core transaction model:
+
+- Edits happen in shadow state first
+- Review runs against session deltas
+- The live workspace is not mutated until explicit commit
+
+## Prerequisites
+
+- CURD built locally
+- Workspace already initialized with `curd init`
+
+## Workflow
+
+<Steps>
+  <Step title="Open a workspace session">
+    Begin a new session to isolate your changes:
+    
+    ```bash
+    curd session begin --root .
+    ```
+    
+    This creates the shadow workspace at `.curd/shadow/root` where all changes will be staged.
+  </Step>
+
+  <Step title="Explore the target area">
+    Use CURD's code intelligence tools to understand the code you'll be modifying:
+    
+    ```bash
+    curd search "Auth" --root .
+    curd graph "src/auth.rs::validate" --depth 2 --root .
+    curd read "src/auth.rs::validate" --root .
+    ```
+    
+    These commands help you:
+    - Find relevant symbols and files
+    - Understand dependencies and call graphs
+    - Read the current implementation
+  </Step>
+
+  <Step title="Apply the edit inside the active session">
+    Make your code changes within the session:
+    
+    ```bash
+    curd edit "src/auth.rs::validate" \
+      --action upsert \
+      --code 'fn validate(token: &str) -> bool { !token.is_empty() }' \
+      --root .
+    ```
+    
+    The edit is applied to the shadow workspace, not your live files.
+  </Step>
+
+  <Step title="Review the staged session">
+    Inspect what will be committed:
+    
+    ```bash
+    curd session review --root .
+    curd diff --semantic --root .
+    curd status .
+    ```
+    
+    These commands show:
+    - Session metadata and change summary
+    - Semantic diff of modifications
+    - Current workspace status
+  </Step>
+
+  <Step title="Commit or rollback">
+    If the changes look good, commit them to the live workspace:
+    
+    ```bash
+    curd session commit --root .
+    ```
+    
+    Or, if you want to discard the changes:
+    
+    ```bash
+    curd session rollback --root .
+    ```
+    
+    Rollback cleans the shadow state without touching workspace files.
+  </Step>
+</Steps>
+
+## Why This Matters
+
+This is the baseline safe mutation loop that CURD is built around:
+
+<CardGroup cols={3}>
+  <Card title="Shadow State" icon="ghost">
+    All edits happen in `.curd/shadow` first, keeping your workspace pristine until you're ready.
+  </Card>
+  
+  <Card title="Review Before Commit" icon="magnifying-glass">
+    Run semantic diffs, tests, and audits against staged changes before they touch your files.
+  </Card>
+  
+  <Card title="Atomic Operations" icon="atom">
+    Commit or rollback entire sessions atomically. No partial states or corrupted workspaces.
+  </Card>
+</CardGroup>
+
+## Related Workflows
+
+<CardGroup cols={2}>
+  <Card title="Supervised Refactor" icon="users" href="/examples/supervised-refactor">
+    Agent-driven refactoring with human oversight and verification
+  </Card>
+  
+  <Card title="Parallel Variants" icon="code-branch" href="/examples/parallel-variants">
+    Compare multiple solution approaches in isolated environments
+  </Card>
+</CardGroup>

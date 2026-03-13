@@ -1,0 +1,498 @@
+---
+title: Engines
+description: Core execution engines in curd-core
+---
+
+## Overview
+
+CURD's intelligence comes from six core engines in `curd-core`. Each engine is responsible for a specific domain of code intelligence.
+
+<Info>
+  All engines are **pure Rust** implementations with **deterministic** behavior.
+</Info>
+
+## SearchEngine
+
+**Symbol indexing, BM25/FTS ranked search, and Tree-sitter parsing**
+
+Located in: `curd-core/src/search.rs`
+
+### Capabilities
+
+- **Symbol indexing** - AST-level symbol extraction
+- **BM25 ranking** - Relevance-scored search results
+- **FTS (Full-Text Search)** - Literal text matching
+- **Tree-sitter parsing** - Multi-language AST parsing
+- **SQLite persistence** - Fast in-memory database
+
+### Search Modes
+
+<CardGroup cols={3}>
+  <Card title="Symbol" icon="code">
+    Structural AST search
+    - Functions
+    - Classes
+    - Methods
+    - Variables
+  </Card>
+  
+  <Card title="Text" icon="text">
+    Literal text matching
+    - Grep-like search
+    - Case-sensitive/insensitive
+    - Regex support
+  </Card>
+  
+  <Card title="Tiered" icon="layer-group">
+    Hybrid search
+    - Symbol seed
+    - Structured expansion
+    - Local database
+  </Card>
+</CardGroup>
+
+### Performance
+
+<Note>
+  SearchEngine achieves ~10ms query times on 200k+ file repositories like Chromium.
+</Note>
+
+Optimizations:
+
+- **SQLite in-memory** - Database resides in RAM
+- **Incremental indexing** - Only re-parse changed files
+- **Cache hits** - Reuse previous parse results
+- **Multiprocess mode** - Parallel indexing workers
+
+### Example Usage
+
+```rust
+let se = SearchEngine::new(&workspace_root);
+let results = se.search("AuthController", Some("class"))?;
+
+for result in results {
+    println!("{} [{}] in {}", result.name, result.kind, result.file);
+}
+```
+
+## ReadEngine
+
+**URI-based reads and contextual mapping**
+
+Located in: `curd-core/src/read.rs`
+
+### Capabilities
+
+- **File reading** - Entire file contents
+- **Symbol reading** - Specific function/class extraction
+- **AST boundary detection** - Never truncate mid-symbol
+- **Verbosity levels** - Outline vs full source
+- **Batch operations** - Multi-URI reads in one call
+
+### URI Format
+
+```
+file_path::symbol_name
+
+Examples:
+- src/lib.rs                    (entire file)
+- src/lib.rs::alpha             (function alpha)
+- src/models.rs::User           (class User)
+- src/models.rs::User::validate (method validate)
+```
+
+### Verbosity Levels
+
+<CodeGroup>
+```json Outline (verbosity=0)
+{
+  "name": "alpha",
+  "kind": "function",
+  "signature": "pub fn alpha() -> Result<()>",
+  "file": "src/lib.rs",
+  "start_line": 42,
+  "end_line": 58
+}
+```
+
+```rust Full (verbosity=1)
+{
+  "name": "alpha",
+  "kind": "function",
+  "source": "pub fn alpha() -> Result<()> {\n    // Implementation\n    Ok(())\n}",
+  "file": "src/lib.rs",
+  "start_line": 42,
+  "end_line": 58
+}
+```
+</CodeGroup>
+
+### Example Usage
+
+```rust
+let re = ReadEngine::new(&workspace_root);
+let results = re.read_uris(&["src/lib.rs::alpha"], 1)?;
+
+for result in results {
+    println!("{}:\n{}", result.uri, result.source);
+}
+```
+
+## EditEngine
+
+**Symbol/module-level edits and refactoring logic**
+
+Located in: `curd-core/src/edit.rs`
+
+### Capabilities
+
+- **AST-aware mutations** - Preserve syntax validity
+- **Symbol replacement** - Update function/class bodies
+- **Module-level edits** - Add/remove imports, declarations
+- **Conflict detection** - Hash-based change tracking
+- **Shadow workspace integration** - Isolated mutation environment
+
+### Operations
+
+<CardGroup cols={2}>
+  <Card title="Upsert" icon="plus">
+    Create or replace symbol
+    - New functions
+    - Replace implementations
+    - Update signatures
+  </Card>
+  
+  <Card title="Delete" icon="trash">
+    Remove symbol
+    - Delete functions
+    - Remove classes
+    - Clean imports
+  </Card>
+</CardGroup>
+
+### Safety Guarantees
+
+<Warning>
+  EditEngine **guarantees zero syntax errors** by:
+  1. Parsing new code with Tree-sitter
+  2. Rejecting invalid AST
+  3. Staging to shadow workspace
+  4. Conflict detection before commit
+</Warning>
+
+### Example Usage
+
+```rust
+let mut ee = EditEngine::new(&workspace_root);
+ee.edit(
+    "src/lib.rs::alpha",
+    "pub fn alpha() { println!(\"Updated\"); }",
+    EditAction::Upsert
+)?;
+```
+
+## GraphEngine
+
+**Dependency/call graph (edges/tree) and topological sorts**
+
+Located in: `curd-core/src/graph.rs`
+
+### Capabilities
+
+- **Caller/callee analysis** - Who calls this? What does it call?
+- **Dependency traversal** - Up (dependencies), down (dependents), or both
+- **Cross-language linking** - Rust `extern` → C++, TS `declare` → JS
+- **O(1) blast radius** - Instant impact analysis via SQLite index
+- **Topological sorting** - Build order, dependency chains
+
+### Traversal Directions
+
+<CardGroup cols={3}>
+  <Card title="Up" icon="arrow-up">
+    **Dependencies**
+    
+    What does this symbol depend on?
+  </Card>
+  
+  <Card title="Down" icon="arrow-down">
+    **Dependents**
+    
+    What depends on this symbol?
+  </Card>
+  
+  <Card title="Both" icon="arrows-up-down">
+    **Full neighborhood**
+    
+    Complete blast radius
+  </Card>
+</CardGroup>
+
+### Graph Representations
+
+<CodeGroup>
+```json Edges
+{
+  "edges": [
+    {
+      "caller": "src/main.rs::main",
+      "callee": "src/lib.rs::alpha",
+      "kind": "function_call"
+    }
+  ]
+}
+```
+
+```json Tree
+{
+  "nodes": [
+    {
+      "id": "src/main.rs::main",
+      "kind": "function",
+      "children": [
+        {"id": "src/lib.rs::alpha", "kind": "function"}
+      ]
+    }
+  ]
+}
+```
+</CodeGroup>
+
+### Example Usage
+
+```rust
+let ge = GraphEngine::new(&workspace_root);
+let graph = ge.traverse(
+    &["src/lib.rs::alpha"],
+    GraphDirection::Both,
+    2  // depth
+)?;
+
+println!("Found {} edges", graph.edges.len());
+```
+
+## WorkspaceEngine
+
+**Workspace actions and transaction flow**
+
+Located in: `curd-core/src/workspace.rs`
+
+### Capabilities
+
+- **Session lifecycle** - Begin, status, diff, commit, rollback
+- **Shadow workspace management** - Isolated mutation environment
+- **Diff generation** - Show pending changes
+- **Conflict detection** - Hash-based change tracking
+- **Architectural alerts** - Graph cohesion analysis
+
+### Session Actions
+
+<Steps>
+  <Step title="Begin">
+    Create shadow workspace copy
+    - Clone workspace to `.curd/shadow/<uuid>/`
+    - Capture base hashes for conflict detection
+    - Lock workspace for exclusive access
+  </Step>
+  
+  <Step title="Status">
+    Query current session state
+    - Active session UUID
+    - Staged files
+    - Pending changes
+  </Step>
+  
+  <Step title="Diff">
+    Show changes vs baseline
+    - Unified diff format
+    - AST-level changes
+    - Graph impact summary
+  </Step>
+  
+  <Step title="Commit">
+    Apply changes to workspace
+    - Three-way merge on conflicts
+    - Update workspace files
+    - Run graph audit
+    - Clean shadow workspace
+  </Step>
+  
+  <Step title="Rollback">
+    Discard all changes
+    - Remove shadow workspace
+    - Reset staged files
+    - Unlock workspace
+  </Step>
+</Steps>
+
+### Example Usage
+
+```rust
+let mut we = WorkspaceEngine::new(&workspace_root);
+
+// Begin session
+we.begin()?;
+
+// Make edits via EditEngine
+// ...
+
+// Show diff
+let diff = we.diff()?;
+println!("{}", diff);
+
+// Commit or rollback
+we.commit()?;
+// or: we.rollback()?;
+```
+
+## PlanRuntime
+
+**Execution of compiled `.curd` script artifacts**
+
+Located in: `curd-core/src/plan_runtime.rs`, `curd-core/src/plan/`
+
+### Capabilities
+
+- **DAG execution** - Dependency-aware plan execution
+- **Checkpoint management** - Save/restore execution state
+- **Variable interpolation** - `$var` substitution
+- **Atomic blocks** - All-or-nothing execution
+- **Result compaction** - Limit output size
+- **Retry logic** - Bounded retry attempts
+
+### Plan Structure
+
+```json
+{
+  "id": "abc-123-def-456",
+  "nodes": [
+    {
+      "id": "node-1",
+      "op": {
+        "McpCall": {
+          "tool": "search",
+          "args": {"query": "alpha"}
+        }
+      },
+      "dependencies": []
+    },
+    {
+      "id": "node-2",
+      "op": {
+        "McpCall": {
+          "tool": "read",
+          "args": {"uris": ["$node-1.results[0].uri"]}
+        }
+      },
+      "dependencies": [{"Id": "node-1"}]
+    }
+  ]
+}
+```
+
+### Execution Flow
+
+```mermaid
+flowchart LR
+    A[Parse Plan] --> B[Validate DAG]
+    B --> C[Topological Sort]
+    C --> D[Execute Nodes]
+    D --> E{Checkpoint?}
+    E -->|Yes| F[Save State]
+    E -->|No| G[Continue]
+    F --> G
+    G --> H[Compact Results]
+    H --> I[Return]
+```
+
+### Safety Bounds
+
+From `AGENTS.md`:
+
+> Plans are bounded in:
+> - Node count
+> - Dependency fan-in
+> - Retries
+> - Output compaction limits
+
+### Example Usage
+
+```rust
+let pr = PlanRuntime::new(&ctx);
+let plan = pr.load_plan(plan_id)?;
+let result = pr.execute_plan(&plan, &ctx, &mut state).await?;
+
+println!("Plan completed: {}", result.status);
+```
+
+## Engine Interactions
+
+```mermaid
+flowchart TD
+    Search[SearchEngine] --> Graph[GraphEngine]
+    Read[ReadEngine] --> Search
+    Edit[EditEngine] --> Workspace[WorkspaceEngine]
+    Workspace --> Transaction[ShadowStore]
+    Plan[PlanRuntime] --> Search
+    Plan --> Read
+    Plan --> Edit
+    Plan --> Graph
+    Plan --> Workspace
+    
+    Graph --> Audit[graph_audit]
+    Workspace --> Audit
+```
+
+## Performance Characteristics
+
+| Engine | Operation | Typical Latency |
+|--------|-----------|----------------|
+| SearchEngine | Symbol search | ~10ms |
+| SearchEngine | Full indexing | ~200ms per 1k files |
+| ReadEngine | File read | &lt;1ms |
+| ReadEngine | Symbol read | &lt;5ms |
+| EditEngine | Single edit | ~10ms |
+| GraphEngine | Blast radius (depth 2) | ~50ms |
+| WorkspaceEngine | Begin session | ~500ms (CoW copy) |
+| WorkspaceEngine | Commit | ~100ms |
+| PlanRuntime | Node execution | Variable (depends on tool) |
+
+<Tip>
+  Latencies are for typical workspaces (5k-50k files). Large monorepos may be slower.
+</Tip>
+
+## Determinism
+
+All engines are **deterministic**:
+
+- Same inputs → Same outputs
+- No network I/O
+- No non-deterministic randomness
+- Reproducible across runs
+
+<Note>
+  This is critical for:
+  - Testing
+  - CI/CD integration
+  - Distributed execution
+  - Audit trails
+</Note>
+
+## Testing
+
+Each engine has comprehensive unit tests:
+
+```bash
+# Test individual engine
+cargo test -p curd-core search::
+cargo test -p curd-core edit::
+cargo test -p curd-core graph::
+
+# Test all engines
+cargo test -p curd-core
+```
+
+## See Also
+
+- [Components](/architecture/components) - Component architecture
+- [Transaction Model](/architecture/transaction-model) - Shadow workspace details
+- [Control Plane Overview](/control-plane/overview) - How engines are exposed

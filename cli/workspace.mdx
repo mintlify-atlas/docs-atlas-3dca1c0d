@@ -1,0 +1,484 @@
+---
+title: curd workspace & session
+description: Manage shadow workspace transactions and session lifecycle
+---
+
+Manage shadow workspace transactions for safe, atomic code mutations.
+
+## Overview
+
+CURD uses a **shadow workspace** model for all mutation operations:
+
+1. **Begin** - Create shadow copy of workspace
+2. **Mutate** - Make changes in shadow (via `edit`, `run`, etc.)
+3. **Review** - Inspect diff and architectural impact
+4. **Commit** - Apply changes to real workspace
+5. **Rollback** - Discard changes if needed
+
+This ensures:
+- **Atomicity** - All changes succeed or none do
+- **Reviewability** - Inspect changes before applying
+- **Safety** - No partial or broken states
+- **Conflict detection** - Three-way merges on conflicts
+
+## Commands
+
+### curd workspace
+
+Manage the shadow workspace.
+
+Alias: `curd status`, `curd sts`, `curd st`
+
+### curd session
+
+Manage review and approval cycles.
+
+Alias: `curd ses`
+
+## Workspace Actions
+
+### Begin Transaction
+
+```bash
+curd workspace begin
+```
+
+Creates:
+- `.curd/shadow/root/` - Physical shadow copy
+- `.curd/shadow/metadata.json` - Transaction metadata
+- Active session marker
+
+Output:
+```
+Shadow workspace initialized
+Session ID: abc123
+You can now make mutations (edit, run, etc.)
+```
+
+### Check Status
+
+```bash
+curd status
+```
+
+or
+
+```bash
+curd workspace status
+```
+
+Output:
+```
+Workspace Status:
+  Index: 1,847 symbols (142 files)
+  Shadow: active (3 files changed)
+  Session: active (id: abc123)
+
+Staged Changes:
+  M src/auth.rs
+  M src/config.rs
+  D src/deprecated.rs
+```
+
+### View Diff
+
+```bash
+curd workspace diff
+```
+
+Shows unified diff of all staged changes:
+
+```diff
+--- src/auth.rs (base)
++++ src/auth.rs (shadow)
+@@ -42,5 +42,7 @@
+ pub fn validate_token(token: &str) -> Result<bool> {
+-    token.len() > 0
++    if token.is_empty() {
++        return Ok(false);
++    }
++    Ok(true)
+ }
+```
+
+### List Changed Files
+
+```bash
+curd workspace list
+```
+
+Output:
+```
+Staged files:
+  src/auth.rs
+  src/config.rs
+  src/lib.rs
+```
+
+### Commit Changes
+
+```bash
+curd workspace commit
+```
+
+Applies shadow changes to workspace:
+
+1. Detects conflicts (files modified since session began)
+2. Performs three-way merge if needed
+3. Writes changes to actual files
+4. Runs architectural integrity checks
+5. Cleans up shadow workspace
+
+Output:
+```
+Committing shadow workspace...
+Merging 3 files...
+  ✓ src/auth.rs
+  ✓ src/config.rs
+  ✓ src/lib.rs
+Running integrity checks...
+Commit successful
+```
+
+### Rollback Changes
+
+```bash
+curd workspace rollback
+```
+
+Discards all staged changes:
+
+```
+Rolling back shadow workspace...
+Discarded changes to 3 files
+Shadow workspace cleaned
+```
+
+### List Dependencies
+
+```bash
+curd workspace dependencies
+```
+
+Shows workspace-level dependency info (build deps, external contexts, etc.).
+
+## Session Actions
+
+### Begin Session
+
+```bash
+curd session begin
+```
+
+Starts a review cycle (in addition to workspace transaction).
+
+### Review Changes
+
+```bash
+curd session review
+```
+
+Shows:
+- Staged changes
+- Architectural impact analysis
+- Broken links or cycles introduced
+- Policy violations
+
+Output:
+```
+Session Review:
+
+Changes:
+  3 files modified
+  1 file deleted
+  12 symbols changed
+
+Architectural Impact:
+  New callers: 2
+  New callees: 5
+  Cycles introduced: 0
+  Dead links: 0
+
+Policy Check:
+  ✓ No blocked paths modified
+  ✓ No untrusted code executed
+
+Recommendation: SAFE TO COMMIT
+```
+
+### View Session Log
+
+```bash
+curd session log
+```
+
+Shows detailed log of all operations in the current session:
+
+```
+Session Log (abc123):
+
+[14:32:01] edit src/auth.rs::validate_token (upsert)
+[14:32:15] edit src/config.rs::load_config (upsert)
+[14:32:30] edit src/deprecated.rs::old_fn (delete)
+[14:33:00] test nodes (passed)
+```
+
+### Commit Session
+
+```bash
+curd session commit
+```
+
+Ends the review cycle (typically paired with `curd workspace commit`).
+
+### Rollback Session
+
+```bash
+curd session rollback
+```
+
+Ends the review cycle without committing.
+
+## Combined Session Lifecycle
+
+For full control, use both workspace and session:
+
+```bash
+# Begin both
+curd workspace begin
+curd session begin
+
+# Make changes
+curd edit "src/a.rs::fn_a" --action upsert --code "..."
+curd edit "src/b.rs::fn_b" --action upsert --code "..."
+
+# Review
+curd session review
+curd workspace diff
+
+# Commit both
+curd workspace commit
+curd session commit
+```
+
+## Simplified Workflow
+
+For most use cases, just use `curd workspace`:
+
+```bash
+curd workspace begin
+curd edit "src/lib.rs::init" --action upsert --code "..."
+curd workspace diff
+curd workspace commit
+```
+
+## Other Workspace Commands
+
+### curd init
+
+Initialize CURD in a workspace:
+
+```bash
+curd init [root]
+```
+
+Alias: `curd ini`
+
+See [`curd init`](/cli/init).
+
+### curd detach
+
+Soft detach CURD (remove hooks, preserve data):
+
+```bash
+curd detach [root] [--shadow <disposition>]
+```
+
+Alias: `curd det`
+
+<ParamField path="root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+<ParamField path="--shadow" type="enum">
+  How to handle active shadow transaction:
+  - `commit` - Commit before detaching
+  - `rollback` - Discard before detaching
+  - `abort` - Fail if shadow is active
+</ParamField>
+
+### curd delete
+
+Permanently remove CURD from workspace:
+
+```bash
+curd delete [root] [--yes] [--shadow <disposition>]
+```
+
+Alias: `curd del`
+
+<ParamField path="root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+<ParamField path="--yes" type="flag">
+  Skip confirmation prompt
+</ParamField>
+
+<ParamField path="--shadow" type="enum">
+  How to handle active shadow transaction before deletion
+</ParamField>
+
+Warning: This removes `.curd/` directory entirely.
+
+### curd log
+
+Tail agent mutation and execution history:
+
+```bash
+curd log [root] [--limit <n>]
+```
+
+<ParamField path="root" type="PathBuf" default=".">
+  Path to workspace root
+</ParamField>
+
+<ParamField path="--limit" type="usize" default="10">
+  Number of recent entries to show
+</ParamField>
+
+Output:
+```
+Recent Operations:
+
+[2024-03-13 14:32] edit src/auth.rs::validate (upsert) ✓
+[2024-03-13 14:31] search "validate" (3 results) ✓
+[2024-03-13 14:30] workspace begin ✓
+[2024-03-13 14:25] doctor (1847 symbols, 234ms) ✓
+```
+
+## MCP/API Usage
+
+### Begin Workspace
+
+```json
+{
+  "tool": "workspace",
+  "args": {
+    "action": "begin"
+  }
+}
+```
+
+### Commit Workspace
+
+```json
+{
+  "tool": "workspace",
+  "args": {
+    "action": "commit"
+  }
+}
+```
+
+### Workspace Status
+
+```json
+{
+  "tool": "workspace",
+  "args": {
+    "action": "status"
+  }
+}
+```
+
+### Session Review
+
+```json
+{
+  "tool": "session",
+  "args": {
+    "action": "review"
+  }
+}
+```
+
+## Conflict Resolution
+
+If files were modified since session began, commit performs three-way merge:
+
+```
+Committing shadow workspace...
+Conflict detected in src/auth.rs
+  Base: version when session began
+  Ours: shadow workspace changes
+  Theirs: current workspace version
+
+Attempting three-way merge...
+Merge successful with conflict markers
+
+Please resolve conflicts and run:
+  curd workspace commit --resolved
+```
+
+Edit the file to resolve conflicts, then:
+
+```bash
+curd workspace commit --resolved
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Operation successful |
+| 1 | Operation failed (conflicts, no session, errors, etc.) |
+
+## Related Commands
+
+- [`curd edit`](/cli/edit) - Mutate symbols (requires session)
+- [`curd run`](/cli/run) - Execute scripts (may require session)
+- [`curd test`](/cli/test) - Validate integrity
+- [`curd plan`](/cli/plan) - Execute saved plans
+
+## Troubleshooting
+
+### "No Active Session" Error
+
+```bash
+curd workspace begin
+# Now mutations will work
+```
+
+### Shadow Workspace Stuck
+
+If shadow workspace is in bad state:
+
+```bash
+curd workspace rollback
+curd workspace begin
+```
+
+### Changes Not Appearing
+
+Check shadow status:
+
+```bash
+curd workspace diff
+curd workspace list
+```
+
+### Merge Conflicts
+
+Resolve manually or rollback:
+
+```bash
+# Option 1: Resolve
+edit conflicted-file
+curd workspace commit --resolved
+
+# Option 2: Rollback and retry
+curd workspace rollback
+curd workspace begin
+# Make changes again
+```

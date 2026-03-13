@@ -1,0 +1,240 @@
+---
+title: curd init
+description: Initialize a CURD workspace with auto-detected build system
+---
+
+Initialize a CURD workspace by auto-detecting the build system and creating the `.curd/` directory structure.
+
+## Usage
+
+```bash
+curd init [root]
+```
+
+Alias: `curd ini`
+
+## Description
+
+The `init` command sets up a new CURD workspace by:
+
+1. **Auto-detecting the build system** - Scans for project files (Cargo.toml, package.json, etc.)
+2. **Creating `.curd/` directory** - Initializes workspace structure
+3. **Generating default configuration** - Creates `settings.toml` with detected adapters
+4. **Setting up shadow workspace** - Prepares transaction infrastructure
+5. **Initializing storage** - Creates index and plan storage directories
+
+This is typically the first command you run when integrating CURD into a project.
+
+## Arguments
+
+<ParamField path="root" type="PathBuf" default=".">
+  Path to the workspace root directory to initialize
+</ParamField>
+
+## Examples
+
+### Initialize Current Directory
+
+```bash
+curd init
+```
+
+Output:
+```
+Detected build system: cargo
+Created .curd/ directory
+Generated settings.toml with default configuration
+Workspace initialized successfully
+```
+
+### Initialize Specific Directory
+
+```bash
+curd init ~/projects/my-app
+```
+
+### Initialize and Verify
+
+```bash
+curd init
+curd status
+```
+
+## What Gets Created
+
+After running `init`, your workspace will have:
+
+```
+.curd/
+├── settings.toml       # Workspace configuration
+├── index/              # Symbol index storage
+├── plans/              # Compiled plan artifacts
+├── history/            # Operation history
+├── shadow/             # Shadow workspace for transactions
+└── plugins/            # Plugin packages
+    ├── lang/
+    └── tool/
+```
+
+## Build System Detection
+
+CURD auto-detects these build systems:
+
+| Build System | Detection Files |
+|--------------|----------------|
+| Cargo | `Cargo.toml` |
+| npm/yarn/pnpm | `package.json` |
+| Python (pip) | `requirements.txt`, `setup.py` |
+| Python (poetry) | `pyproject.toml` |
+| Python (uv) | `uv.lock` |
+| CMake | `CMakeLists.txt` |
+| Make | `Makefile` |
+| Maven | `pom.xml` |
+| Gradle | `build.gradle`, `build.gradle.kts` |
+| Bazel | `BUILD`, `WORKSPACE` |
+| Meson | `meson.build` |
+| Go | `go.mod` |
+
+## Default Configuration
+
+The generated `settings.toml` includes:
+
+```toml
+[runtime]
+ceiling = "full"
+
+[index]
+mode = "lazy"           # or "full"
+scope = "auto"          # or "forced"
+max_file_size = 1048576 # 1MB
+large_file_policy = "skeleton"  # "skip", "skeleton", or "full"
+
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task"
+]
+session_required_for_change = true
+promotion = "forbidden"
+
+[policy.paths]
+allow = ["**"]
+deny = [".curd/**", ".git/**"]
+```
+
+## Integration with Git
+
+CURD can optionally install Git hooks during initialization:
+
+- **Pre-commit hook** - Validates shadow workspace state
+- **Post-merge hook** - Invalidates index cache
+
+Add to `.gitignore`:
+
+```gitignore
+.curd/index/
+.curd/shadow/
+.curd/history/
+```
+
+Commit to version control:
+
+```gitignore
+.curd/settings.toml
+.curd/plans/
+```
+
+## Next Steps
+
+After initialization:
+
+### 1. Index the Workspace
+
+```bash
+curd doctor
+```
+
+This builds the initial symbol index.
+
+### 2. Verify Status
+
+```bash
+curd status
+```
+
+Shows index stats and workspace state.
+
+### 3. Test Search
+
+```bash
+curd search "function_name"
+```
+
+### 4. Configure Profiles
+
+Edit `.curd/settings.toml` to customize profiles for your workflow.
+
+## Re-initialization
+
+Running `init` on an existing CURD workspace:
+
+- **Preserves** existing configuration
+- **Updates** detected build adapters if changed
+- **Does not overwrite** custom settings
+
+To reset configuration:
+
+```bash
+curd delete --yes
+curd init
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Workspace initialized successfully |
+| 1 | Initialization failed (permissions, invalid path, etc.) |
+
+## Related Commands
+
+- [`curd status`](/cli/workspace) - Check workspace state
+- [`curd doctor`](/cli/doctor) - Run indexing and diagnostics
+- [`curd delete`](/cli/workspace) - Remove CURD from workspace
+- [`curd detach`](/cli/workspace) - Soft detach CURD (preserve data)
+
+## Troubleshooting
+
+### Permission Denied
+
+Ensure you have write access to the directory:
+
+```bash
+ls -la
+chmod -R u+w .
+```
+
+### Build System Not Detected
+
+Manually configure in `settings.toml`:
+
+```toml
+[build.adapters.custom]
+detect_files = ["build.custom"]
+steps = [["custom-build", "compile"]]
+```
+
+### Workspace Already Exists
+
+If `.curd/` already exists, `init` will preserve your settings. To start fresh:
+
+```bash
+curd delete --yes
+curd init
+```

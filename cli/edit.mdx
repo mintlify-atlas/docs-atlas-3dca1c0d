@@ -1,0 +1,414 @@
+---
+title: curd edit
+description: Manually mutate files or symbols via the AST-aware EditEngine
+---
+
+Perform AST-aware code mutations on files and symbols with optimistic concurrency control.
+
+## Usage
+
+```bash
+curd edit <uri> [options]
+```
+
+Aliases: `curd edt`, `curd e`
+
+## Description
+
+The `edit` command provides semantic-aware code mutation:
+
+- **AST-aware editing** - Preserves code structure and formatting
+- **Symbol-level changes** - Edit specific functions, classes, or modules
+- **Upsert and delete** - Insert, update, or remove symbols
+- **Optimistic concurrency** - Detects conflicts with workspace state
+- **Shadow workspace** - All edits staged in transaction before commit
+- **Rollback support** - Discard changes before committing
+
+This is the primary tool for programmatic code surgery.
+
+## Arguments
+
+<ParamField path="uri" type="string" required>
+  The URI to edit (file path or symbol URI like `src/main.rs::my_function`)
+</ParamField>
+
+## Options
+
+<ParamField path="--action" type="string" default="upsert">
+  The edit action to perform:
+  - `upsert` - Insert or update the symbol
+  - `delete` - Remove the symbol
+</ParamField>
+
+<ParamField path="--code" type="string" default="">
+  The literal code to insert (ignored if action is `delete`)
+</ParamField>
+
+<ParamField path="--base-state-hash" type="string">
+  Expected Merkle root of workspace state for optimistic concurrency control
+</ParamField>
+
+<ParamField path="--root" type="PathBuf" default=".">
+  Path to the workspace root
+</ParamField>
+
+## Session Requirement
+
+**IMPORTANT**: The `edit` command requires an active shadow workspace session.
+
+### Correct Usage
+
+```bash
+curd workspace begin
+curd edit "src/lib.rs::init" --action upsert --code "..."
+curd workspace commit
+```
+
+### Without Session (Error)
+
+```bash
+curd edit "src/lib.rs::init" --action upsert --code "..."
+# Error: SESSION_REQUIRED: edit requires an active workspace session
+```
+
+## Actions
+
+### Upsert (Insert or Update)
+
+Insert a new symbol or update an existing one:
+
+```bash
+curd edit "src/lib.rs::new_function" \
+  --action upsert \
+  --code 'pub fn new_function() -> i32 { 42 }'
+```
+
+- If `new_function` exists: **updates** it
+- If `new_function` doesn't exist: **inserts** it
+- Preserves surrounding code and formatting
+
+### Delete
+
+Remove a symbol:
+
+```bash
+curd edit "src/lib.rs::deprecated_function" \
+  --action delete
+```
+
+- Removes the symbol entirely
+- Preserves file structure
+- Does not require `--code` parameter
+
+## Examples
+
+### Insert a New Function
+
+```bash
+curd workspace begin
+
+curd edit "src/math.rs::add" \
+  --action upsert \
+  --code 'pub fn add(a: i32, b: i32) -> i32 { a + b }'
+
+curd workspace commit
+```
+
+### Update an Existing Function
+
+```bash
+curd workspace begin
+
+# Read current implementation
+curd read "src/auth.rs::validate_token"
+
+# Update it
+curd edit "src/auth.rs::validate_token" \
+  --action upsert \
+  --code 'pub fn validate_token(token: &str) -> Result<bool> {
+    if token.is_empty() {
+        return Ok(false);
+    }
+    // New validation logic
+    Ok(true)
+}'
+
+curd workspace commit
+```
+
+### Delete a Function
+
+```bash
+curd workspace begin
+
+curd edit "src/utils.rs::deprecated_helper" \
+  --action delete
+
+curd workspace commit
+```
+
+### Multi-line Code with Here-Doc
+
+```bash
+curd workspace begin
+
+curd edit "src/config.rs::load_config" \
+  --action upsert \
+  --code "$(cat <<'EOF'
+pub fn load_config(path: &str) -> Result<Config> {
+    let content = std::fs::read_to_string(path)?;
+    let config: Config = toml::from_str(&content)?;
+    Ok(config)
+}
+EOF
+)"
+
+curd workspace commit
+```
+
+### Edit with Concurrency Check
+
+```bash
+# Get current state hash
+STATE_HASH=$(curd status --json | jq -r '.state_hash')
+
+curd workspace begin
+
+curd edit "src/lib.rs::critical_function" \
+  --action upsert \
+  --code 'pub fn critical_function() { /* safe update */ }' \
+  --base-state-hash "$STATE_HASH"
+
+curd workspace commit
+```
+
+If workspace changed since `STATE_HASH` was captured, edit will fail with conflict error.
+
+## Optimistic Concurrency Control
+
+The `--base-state-hash` parameter enables conflict detection:
+
+```bash
+# Terminal 1
+STATE=$(curd status --json | jq -r '.state_hash')
+curd workspace begin
+# ... long-running session
+
+# Terminal 2 (concurrent change)
+curd workspace begin
+curd edit "src/lib.rs::shared_function" --action upsert --code "..."
+curd workspace commit
+
+# Terminal 1 (detects conflict)
+curd edit "src/lib.rs::shared_function" \
+  --action upsert \
+  --code "..." \
+  --base-state-hash "$STATE"
+# Error: Workspace state changed (expected: abc123, actual: def456)
+```
+
+## Shadow Workspace Flow
+
+All edits are staged in the shadow workspace:
+
+### 1. Begin Session
+
+```bash
+curd workspace begin
+```
+
+Creates `.curd/shadow/root/` copy of workspace.
+
+### 2. Make Edits
+
+```bash
+curd edit "src/a.rs::fn_a" --action upsert --code "..."
+curd edit "src/b.rs::fn_b" --action upsert --code "..."
+curd edit "src/c.rs::old_fn" --action delete
+```
+
+Changes accumulate in shadow workspace.
+
+### 3. Review Changes
+
+```bash
+curd workspace diff
+```
+
+Shows unified diff of all staged edits.
+
+### 4. Commit or Rollback
+
+Commit:
+
+```bash
+curd workspace commit
+```
+
+Writes changes to actual files.
+
+Rollback:
+
+```bash
+curd workspace rollback
+```
+
+Discards all staged changes.
+
+## Integration with Other Commands
+
+### Search, Read, Edit
+
+```bash
+# 1. Find symbol
+curd search "old_impl"
+
+# 2. Read current code
+curd read "src/lib.rs::old_impl"
+
+# 3. Edit it
+curd workspace begin
+curd edit "src/lib.rs::old_impl" --action upsert --code "..."
+curd workspace commit
+```
+
+### Edit and Test
+
+```bash
+curd workspace begin
+curd edit "src/parser.rs::parse" --action upsert --code "..."
+curd test nodes --verbose
+curd workspace commit
+```
+
+### Batch Edits
+
+```bash
+curd workspace begin
+
+# Multiple edits in one session
+curd edit "src/a.rs::fn_a" --action upsert --code "..."
+curd edit "src/b.rs::fn_b" --action upsert --code "..."
+curd edit "src/c.rs::old" --action delete
+
+# Review all
+curd workspace diff
+
+# Commit all
+curd workspace commit
+```
+
+## MCP/API Usage
+
+```json
+{
+  "tool": "edit",
+  "args": {
+    "uri": "src/lib.rs::my_function",
+    "action": "upsert",
+    "code": "pub fn my_function() -> i32 { 42 }",
+    "base_state_hash": "abc123..."
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "uri": "src/lib.rs::my_function",
+  "action": "upsert",
+  "shadow_staged": true,
+  "message": "Edit staged in shadow workspace"
+}
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|----------|
+| 0 | Edit staged successfully |
+| 1 | Edit failed (no session, parse error, conflict, etc.) |
+
+## Error Handling
+
+### Session Not Active
+
+```
+Error: SESSION_REQUIRED: edit requires an active workspace session
+```
+
+Solution:
+
+```bash
+curd workspace begin
+curd edit "..."
+```
+
+### Parse Error
+
+```
+Error: Failed to parse code: unexpected token at line 3
+```
+
+Solution: Fix syntax in `--code` parameter.
+
+### Conflict Detected
+
+```
+Error: Workspace state changed (expected: abc123, actual: def456)
+```
+
+Solution: Refresh state hash or resolve conflicts manually.
+
+### Symbol Not Found (Delete)
+
+```
+Error: Symbol not found: src/lib.rs::nonexistent
+```
+
+Solution: Verify symbol exists with `curd search` or `curd read`.
+
+## Related Commands
+
+- [`curd workspace`](/cli/workspace) - Manage shadow workspace sessions
+- [`curd read`](/cli/read) - Read symbols before editing
+- [`curd test`](/cli/test) - Validate changes
+
+## Troubleshooting
+
+### Edit Not Applied
+
+Check shadow workspace:
+
+```bash
+curd workspace diff
+```
+
+If changes are staged but not committed:
+
+```bash
+curd workspace commit
+```
+
+### Formatting Lost
+
+CURD preserves AST structure but may normalize formatting. Run formatter after commit:
+
+```bash
+curd workspace commit
+cargo fmt  # or your language's formatter
+```
+
+### Concurrent Edits Conflict
+
+Use optimistic locking:
+
+```bash
+STATE=$(curd status --json | jq -r '.state_hash')
+curd workspace begin
+curd edit "..." --base-state-hash "$STATE"
+```
+
+If conflict occurs, resolve manually or retry.

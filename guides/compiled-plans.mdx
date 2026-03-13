@@ -1,0 +1,662 @@
+---
+title: Compiled Plans and Governance
+description: Understand plan artifact structure, compilation, editing defaults, safeguards, and governance workflows
+---
+
+CURD separates **authoring** from **governed execution**. `.curd` scripts are the source format for humans and agents. **Compiled plan artifacts** are the execution contract for governance, review, and audit.
+
+## Why Both Exist
+
+<CardGroup cols={2}>
+  <Card title=".curd Scripts" icon="code">
+    Better for authoring intent:
+    - Readable syntax
+    - Easy to write
+    - Parametric workflows
+    - Version control friendly
+  </Card>
+  <Card title="Plan Artifacts" icon="file-contract">
+    Better for governance:
+    - Bound arguments
+    - Explainability metadata
+    - Explicit safeguards
+    - Profile/runtime context
+    - Audit trail
+  </Card>
+</CardGroup>
+
+This split satisfies both ends of the spectrum:
+
+- **Local developers** can stay in readable scripts
+- **Teams** can insist on inspectable compiled execution artifacts
+
+<Note>
+Think of `.curd` scripts as source code and plan artifacts as compiled binaries—but for automation workflows.
+</Note>
+
+## Plan Artifact Structure
+
+A compiled plan artifact is a JSON file stored in `.curd/plans/<id>.json`.
+
+### Core Fields
+
+```json
+{
+  "id": "plan_a1b2c3d4",
+  "source_path": "fix_auth.curd",
+  "source_hash": "sha256:e3b0c44298fc...",
+  "created_at": "2026-03-13T10:30:00Z",
+  "profile": "supervised",
+  "runtime_ceiling": "full",
+  "requires_session": true,
+  "arguments": {
+    "target_uri": "src/auth.rs::validate",
+    "strict": true
+  },
+  "metadata": {
+    "explain": "tighten auth validation without changing the public entrypoint",
+    "why": "downstream callers depend on the current function name",
+    "risk": "auth and session modules are tightly connected",
+    "review": "require security team approval",
+    "tags": ["auth", "security-critical"]
+  },
+  "safeguards": {
+    "max_retries": 3,
+    "output_limit": 10000,
+    "timeout_secs": 300
+  },
+  "nodes": [
+    {
+      "id": "step_1",
+      "tool": "edit",
+      "params": {
+        "uri": "src/auth.rs::validate",
+        "action": "upsert",
+        "code": "pub fn validate(token: &str) -> bool { !token.is_empty() }"
+      }
+    },
+    {
+      "id": "step_2",
+      "tool": "verify_impact",
+      "params": {
+        "strict": true
+      },
+      "depends_on": ["step_1"]
+    }
+  ]
+}
+```
+
+### Key Components
+
+<AccordionGroup>
+
+<Accordion title="Source Tracking">
+- **source_path**: Original `.curd` file
+- **source_hash**: SHA-256 of source for integrity verification
+- **created_at**: Compilation timestamp
+
+This links the plan back to its authoring source.
+</Accordion>
+
+<Accordion title="Execution Context">
+- **profile**: Which capability profile to use
+- **runtime_ceiling**: `full` or `lite` mode
+- **requires_session**: Whether a workspace session is mandatory
+
+This defines the execution environment.
+</Accordion>
+
+<Accordion title="Arguments">
+- **arguments**: Bound values for parameterized scripts
+
+Each bound argument set produces a unique plan artifact.
+</Accordion>
+
+<Accordion title="Explainability Metadata">
+- **metadata.explain**: What the plan does
+- **metadata.why**: The business/technical reason
+- **metadata.risk**: What could go wrong
+- **metadata.review**: Required approvals
+- **metadata.tags**: Categorization tags
+
+Preserved from explainability comments in the source script.
+</Accordion>
+
+<Accordion title="Safeguards">
+- **max_retries**: Per-node retry limit
+- **output_limit**: Maximum output size
+- **timeout_secs**: Execution timeout
+
+These can be adjusted post-compilation.
+</Accordion>
+
+<Accordion title="Execution Graph">
+- **nodes**: Array of execution steps
+- **depends_on**: Dependency relationships
+
+Defines what runs and in what order.
+</Accordion>
+
+</AccordionGroup>
+
+## Compilation Workflow
+
+<Steps>
+
+<Step title="Author a .curd script">
+
+Create `fix_auth.curd`:
+
+```curd
+# explain: tighten auth validation
+# risk: auth and session modules are tightly connected
+
+arg target_uri: string
+arg strict: bool = true
+
+use session required
+
+let patch = """
+pub fn validate(token: &str) -> bool {
+    !token.is_empty()
+}
+"""
+
+atomic {
+  edit uri=$target_uri action="upsert" code=$patch
+  verify_impact strict=$strict
+}
+```
+
+</Step>
+
+<Step title="Check the script">
+
+```bash
+curd run check fix_auth.curd --target-uri src/auth.rs::validate
+```
+
+This compiles the script and reports:
+- ✅ Resolved targets
+- ✅ Graph-adjacent impact
+- ⚠️ Conflict risk
+- 🔒 Session requirement
+- 🛡️ Suggested safeguards
+
+**This does not mutate or create a plan artifact.**
+
+</Step>
+
+<Step title="Compile to plan artifact">
+
+```bash
+curd run compile fix_auth.curd --target-uri src/auth.rs::validate
+```
+
+Output:
+```
+Compiled plan: plan_a1b2c3d4
+Stored at: .curd/plans/plan_a1b2c3d4.json
+```
+
+The plan artifact now exists as a concrete execution object.
+
+</Step>
+
+</Steps>
+
+<Tip>
+The `check` step is for iteration and feedback. The `compile` step creates the governed artifact.
+</Tip>
+
+## Editing Plan Defaults
+
+After compilation, you can refine the plan's execution parameters without editing the source script.
+
+### Interactive Editing
+
+```bash
+curd plan edit plan_a1b2c3d4
+```
+
+Guided prompts for:
+
+<CodeGroup>
+
+```text Profile Selection
+? Select profile:
+  > default
+    assist
+    supervised
+    autonomous
+```
+
+```text Output Limits
+? Default output limit (bytes): 10000
+? Per-node output limit for step_1: 5000
+? Per-node output limit for step_2: 2000
+```
+
+```text Retry Limits
+? Default retry limit: 3
+? Per-node retry limit for step_1: 2
+? Per-node retry limit for step_2: 1
+```
+
+</CodeGroup>
+
+### Why Edit Plans?
+
+This is where teams can add **stronger execution posture** after authoring:
+
+- Choose a **stricter profile** than the author selected
+- Lower **output budgets** to prevent runaway execution
+- Reduce **retries** for faster failure feedback
+- Make the plan artifact **fit the environment** it will run in
+
+<Note>
+This is the governance layer in action: the author defines intent, the reviewer tightens execution constraints.
+</Note>
+
+## Safeguards
+
+Safeguards protect against runaway execution and resource exhaustion.
+
+### Node Count Limit
+
+```rust
+const MAX_PLAN_NODES: usize = 1000;
+```
+
+Plans with more than 1000 nodes are rejected at compilation.
+
+### Dependency Fan-In Limit
+
+```rust
+const MAX_DEPENDENCIES: usize = 100;
+```
+
+No node can depend on more than 100 other nodes.
+
+### Retry Limit
+
+```json
+{
+  "safeguards": {
+    "max_retries": 3
+  },
+  "nodes": [
+    {
+      "id": "step_1",
+      "retry_limit": 2  // Overrides default for this node
+    }
+  ]
+}
+```
+
+### Output Compaction
+
+```json
+{
+  "safeguards": {
+    "output_limit": 10000  // 10KB default
+  },
+  "nodes": [
+    {
+      "id": "step_1",
+      "output_limit": 5000  // 5KB for this node
+    }
+  ]
+}
+```
+
+Output exceeding the limit is truncated with a warning.
+
+### Timeout
+
+```json
+{
+  "safeguards": {
+    "timeout_secs": 300  // 5 minutes
+  }
+}
+```
+
+Execution is terminated if it exceeds the timeout.
+
+### Duplicate Node IDs
+
+```rust
+if node_ids.contains(&node.id) {
+    return Err("Duplicate node ID detected");
+}
+```
+
+Plan compilation rejects duplicate node IDs.
+
+### Session Requirement Enforcement
+
+```rust
+if plan.requires_session && !workspace.has_active_session() {
+    return Err("Plan requires an active workspace session");
+}
+```
+
+Mutating plans cannot execute without a session.
+
+<Warning>
+Safeguards are enforced at runtime. Attempting to bypass them by editing the JSON directly will cause execution to fail.
+</Warning>
+
+## Plan Execution
+
+To execute a compiled plan:
+
+<Steps>
+
+<Step title="Open a session (if required)">
+
+```bash
+curd workspace begin
+```
+
+</Step>
+
+<Step title="Execute the plan">
+
+```bash
+curd run plan_a1b2c3d4
+```
+
+Or execute the original script (which will use the compiled plan if available):
+
+```bash
+curd run fix_auth.curd --target-uri src/auth.rs::validate
+```
+
+</Step>
+
+<Step title="Review execution results">
+
+```bash
+curd workspace diff
+curd session review
+```
+
+</Step>
+
+<Step title="Commit or rollback">
+
+```bash
+curd workspace commit
+# Or
+curd workspace rollback
+```
+
+</Step>
+
+</Steps>
+
+## Plan Lifecycle States
+
+Plans can have different lifecycle states:
+
+```mermaid
+graph LR
+    A[Compiled] --> B[Edited]
+    B --> C[Approved]
+    C --> D[Executed]
+    D --> E[Committed]
+    D --> F[Rolled Back]
+```
+
+<AccordionGroup>
+
+<Accordion title="Compiled">
+Freshly compiled from a `.curd` script. Contains default safeguards.
+</Accordion>
+
+<Accordion title="Edited">
+Safeguards have been adjusted via `curd plan edit`.
+</Accordion>
+
+<Accordion title="Approved">
+(Future feature) A human or automated reviewer has approved execution.
+</Accordion>
+
+<Accordion title="Executed">
+The plan has been run. Results are available in session logs.
+</Accordion>
+
+<Accordion title="Committed">
+Changes from execution have been committed to the workspace.
+</Accordion>
+
+<Accordion title="Rolled Back">
+Changes from execution have been discarded.
+</Accordion>
+
+</AccordionGroup>
+
+## Governance Patterns
+
+### Pattern 1: Author-Review-Execute
+
+<Steps>
+<Step title="Developer authors script">
+Developer writes `refactor_auth.curd` with clear explainability comments.
+</Step>
+
+<Step title="Developer compiles and submits">
+```bash
+curd run compile refactor_auth.curd
+git add .curd/plans/
+git commit -m "Add auth refactor plan"
+git push
+```
+</Step>
+
+<Step title="Reviewer adjusts safeguards">
+```bash
+curd plan edit plan_xyz
+# Choose stricter profile
+# Lower retry limits
+# Add approval requirement
+```
+</Step>
+
+<Step title="Reviewer approves execution">
+```bash
+curd workspace begin
+curd run plan_xyz
+curd workspace commit
+```
+</Step>
+</Steps>
+
+### Pattern 2: Parameterized Plans
+
+One script, multiple bound artifacts:
+
+```bash
+# Compile for development environment
+curd run compile deploy.curd --env dev --strict false
+
+# Compile for staging environment
+curd run compile deploy.curd --env staging --strict true
+
+# Compile for production environment
+curd run compile deploy.curd --env prod --strict true
+```
+
+Each creates a different plan artifact with different execution constraints.
+
+### Pattern 3: CI/CD Integration
+
+```yaml
+# .github/workflows/curd-plans.yml
+name: Review CURD Plans
+
+on:
+  pull_request:
+    paths:
+      - '**.curd'
+      - '.curd/plans/**'
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Check all plans
+        run: |
+          for script in *.curd; do
+            curd run check "$script"
+          done
+      
+      - name: Verify plan integrity
+        run: |
+          for plan in .curd/plans/*.json; do
+            curd plan verify "$plan"
+          done
+```
+
+<Tip>
+Treat plan artifacts as first-class artifacts in your version control and CI/CD pipeline.
+</Tip>
+
+## Plan Artifact Best Practices
+
+<AccordionGroup>
+
+<Accordion title="Version control plans alongside scripts">
+Commit both the `.curd` scripts and compiled plans:
+
+```bash
+git add *.curd .curd/plans/
+git commit -m "Add auth refactor workflow"
+```
+
+This creates an audit trail.
+</Accordion>
+
+<Accordion title="Review plans before execution">
+Always inspect the plan artifact before executing:
+
+```bash
+cat .curd/plans/plan_xyz.json | jq '.metadata'
+cat .curd/plans/plan_xyz.json | jq '.safeguards'
+```
+</Accordion>
+
+<Accordion title="Use strict profiles for production">
+Production plans should use stricter profiles:
+
+```bash
+curd plan edit plan_xyz
+# Select: supervised or custom strict profile
+```
+</Accordion>
+
+<Accordion title="Lower retry limits for faster feedback">
+Don't let plans retry indefinitely:
+
+```json
+{
+  "safeguards": {
+    "max_retries": 1
+  }
+}
+```
+</Accordion>
+
+<Accordion title="Document required approvals">
+Use explainability metadata:
+
+```curd
+# review: require security team approval
+# review: require architecture team sign-off
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Unsupported Internal Commands
+
+Some internal commands are restricted in plan execution:
+
+```rust
+const UNSUPPORTED_IN_PLANS: &[&str] = &[
+    "clear_shadow",
+    "workspace_reset",
+    "dangerous_direct_edit"
+];
+```
+
+<Warning>
+Non-human plan execution cannot use `clear_shadow` or other dangerous operations. These are restricted to direct human invocation.
+</Warning>
+
+## Trust Model
+
+CURD's trust model has intentional separation:
+
+<Steps>
+<Step title="Humans and agents author .curd">
+The authoring format is easy to write and read.
+</Step>
+
+<Step title="CURD compiles and enriches">
+Compilation adds:
+- Resolved targets
+- Impact analysis
+- Safeguard defaults
+- Execution metadata
+</Step>
+
+<Step title="Reviewers adjust safeguards">
+After impact is visible, tighten execution constraints.
+</Step>
+
+<Step title="Runtime enforces governance">
+The plan runtime cannot be bypassed.
+</Step>
+</Steps>
+
+<Note>
+This separation means:
+- `.curd` is easy to write
+- Plan artifacts are easier to govern
+- The gap between them is where policy becomes concrete
+</Note>
+
+## When to Care About Plans
+
+Use `.curd` scripts when you want:
+- Readable reusable workflows
+- Easier authoring than raw JSON
+- Iterative graph-aware preflight
+- Parameterized mutation patterns
+
+Use compiled plan artifacts when you need:
+- Stable execution history
+- Explicit safeguards
+- Inspectable defaults
+- Governance-ready execution records
+
+<Tip>
+If you're building internal agent infrastructure, the plan artifact is what matters most. The script is the authoring source, the plan is the execution object.
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Authoring Scripts" icon="code" href="/guides/authoring-scripts">
+    Learn the `.curd` script syntax and structure
+  </Card>
+  <Card title="Agent Integration" icon="robot" href="/guides/agent-integration">
+    Integrate CURD with agents and control planes
+  </Card>
+</CardGroup>

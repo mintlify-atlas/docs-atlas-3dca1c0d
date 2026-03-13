@@ -1,0 +1,356 @@
+---
+title: Components
+description: CURD's modular component architecture
+---
+
+## Overview
+
+CURD is organized into a monorepo with five primary components:
+
+```
+curd/
+├── curd-core        # Business logic and engines
+├── curd             # Control plane and interfaces
+├── curd-node        # Node.js bindings
+├── curd-python      # Python bindings
+└── curd-gpu-worker  # GPU acceleration worker
+```
+
+## curd-core
+
+**Authoritative business logic, engines, and domain models**
+
+<Note>
+  Transport concerns (like MCP) do **not** belong in `curd-core`. It is a pure business logic layer.
+</Note>
+
+### Key Engines
+
+<CardGroup cols={2}>
+  <Card title="SearchEngine" icon="magnifying-glass">
+    **Symbol indexing and search**
+    - BM25/FTS ranked search
+    - Tree-sitter parsing
+    - SQLite-backed persistence
+    - Multi-mode search (symbol/text/tiered)
+  </Card>
+  
+  <Card title="ReadEngine" icon="book">
+    **URI-based reads**
+    - File and symbol reading
+    - Contextual mapping
+    - AST boundary detection
+    - Verbosity levels (outline/full)
+  </Card>
+  
+  <Card title="EditEngine" icon="pen">
+    **Symbol and module-level edits**
+    - AST-aware mutations
+    - Refactoring logic
+    - Conflict detection
+    - Shadow workspace integration
+  </Card>
+  
+  <Card title="GraphEngine" icon="diagram-project">
+    **Dependency and call graph**
+    - Edge and tree representations
+    - Topological sorts
+    - Cross-language linking
+    - O(1) blast radius queries
+  </Card>
+  
+  <Card title="WorkspaceEngine" icon="folder">
+    **Workspace actions**
+    - Transaction flow management
+    - Session lifecycle
+    - Diff generation
+    - Commit/rollback
+  </Card>
+  
+  <Card title="PlanRuntime" icon="sitemap">
+    **Compiled script execution**
+    - DAG plan execution
+    - `.curd` script runtime
+    - Checkpoint management
+    - Result compaction
+  </Card>
+</CardGroup>
+
+### Support Modules
+
+| Module | Purpose |
+|--------|--------|
+| `transaction.rs` | Physical shadow store (`.curd/shadow`) and commit/rollback/diff |
+| `graph_audit.rs` | Architectural alerts and semantic integrity post-commit |
+| `sandbox.rs` | Containerized and restricted shell execution (`bwrap`, macOS sandbox, Docker) |
+| `policy.rs` | Enforcement of blocklists/allowlists |
+| `plugin_packages.rs` | Management of `.curdl` and `.curdt` extensions |
+| `plugin_client.rs` | Bridging to plugin processes |
+| `auth.rs` | Ed25519 identity and session management |
+| `config.rs` | `settings.toml` parsing and validation |
+
+### Architecture Intent
+
+From `AGENTS.md`:
+
+> `curd-core` owns business logic, engines, and domain models. Transport concerns (like MCP) do not belong here.
+
+Key principles:
+
+1. **No transport coupling** - No HTTP, JSON-RPC, or protocol-specific code
+2. **Pure Rust** - No FFI in core engine paths
+3. **Blocking I/O** - Async is handled at the control plane layer
+4. **Deterministic** - Same inputs → same outputs
+5. **Testable** - All engines have unit tests
+
+## curd
+
+**Control plane, routing, and transport layer**
+
+<Info>
+  The `curd` crate is the **adapter layer** that exposes `curd-core` through multiple interfaces.
+</Info>
+
+### Responsibilities
+
+1. **CLI argument parsing** - `run`, `plan`, `test`, `plugin-*`, etc.
+2. **Shared tool routing** - `router.rs`, `validation.rs`
+3. **MCP server implementation** - `mcp.rs`
+4. **Interactive REPL** - `repl.rs`
+
+### Key Files
+
+| File | Purpose |
+|------|--------|
+| `main.rs` | CLI entry point, argument parsing |
+| `mcp.rs` | Model Context Protocol server |
+| `repl.rs` | Interactive shell |
+| `router.rs` | Tool routing and dispatch |
+| `validation.rs` | Ceiling, profile, and policy checks |
+| `init.rs` | Agent initialization (keypair generation) |
+| `workspace_init.rs` | Workspace bootstrapping |
+| `workspace_lifecycle.rs` | Detach/delete operations |
+
+### Heavy Handlers
+
+From the architecture:
+
+> Heavy handlers run on `spawn_blocking`
+
+This ensures:
+- File I/O doesn't block async runtime
+- Indexing operations don't starve event loop
+- Multiple CLI commands can run concurrently
+
+## curd-node
+
+**Thin Node.js binding**
+
+```javascript
+// Instant run via bunx
+bunx --bun curd-node --version
+
+// Or install globally
+npm install -g curd-node
+curd-node search query="Auth"
+```
+
+### Purpose
+
+- **Package manager integration** - Accessible via `npm`, `bunx`, `yarn`, `pnpm`
+- **Launcher wrapper** - Downloads and manages native binary
+- **Shim layer** - Minimal overhead, delegates to native binary
+
+<Note>
+  `curd-node` is **not** a full FFI binding. It's a launcher that invokes the native binary.
+</Note>
+
+## curd-python
+
+**Thin Python binding**
+
+```bash
+# Instant run via uvx
+uvx --from curd-python curd --version
+
+# Or install globally
+pip install curd-python
+curd search query="Auth"
+```
+
+### Purpose
+
+- **Python ecosystem integration** - Accessible via `pip`, `uv`, `poetry`, `pipx`
+- **Launcher wrapper** - Downloads and manages native binary
+- **Shim layer** - Minimal overhead, delegates to native binary
+
+<Tip>
+  Use `uvx` for instant execution without installation.
+</Tip>
+
+## curd-gpu-worker
+
+**GPU acceleration worker (experimental)**
+
+### Purpose
+
+Offload compute-intensive operations to GPU:
+
+- Vector similarity search
+- Embedding generation
+- Semantic ranking
+
+<Warning>
+  This component is **experimental** and not required for core CURD functionality.
+</Warning>
+
+## Extensibility
+
+From `AGENTS.md`:
+
+> External logic should move towards the Plugin System (`.curdl` for languages, `.curdt` for native tools) rather than bloating the core binary.
+
+### Plugin System
+
+<CardGroup cols={2}>
+  <Card title=".curdl" icon="language">
+    **Language ecosystem plugins**
+    - Parser extensions
+    - Build system integration
+    - LSP support
+    - Debug adapters
+  </Card>
+  
+  <Card title=".curdt" icon="wrench">
+    **Native tool plugins**
+    - Sandboxed JSON-stdio handlers
+    - Agent-facing metadata
+    - Review guidance
+    - Usage examples
+  </Card>
+</CardGroup>
+
+### Trust Model
+
+All plugins must be **signed** with trusted Ed25519 keys:
+
+```bash
+# Add trusted signing key
+curd plugin-trust add mykey <pubkey-hex> --kind language
+
+# Install signed plugin
+curd plugin-language add ./my-plugin.curdl
+```
+
+## Component Interactions
+
+```mermaid
+flowchart TD
+    CLI[CLI] --> Router[curd::router]
+    REPL[REPL] --> Router
+    MCP[MCP Server] --> Router
+    
+    Router --> Validation[curd::validation]
+    Validation --> Core[curd-core]
+    
+    Core --> Search[SearchEngine]
+    Core --> Read[ReadEngine]
+    Core --> Edit[EditEngine]
+    Core --> Graph[GraphEngine]
+    Core --> Workspace[WorkspaceEngine]
+    Core --> Plan[PlanRuntime]
+    
+    Workspace --> Transaction[ShadowStore]
+    Edit --> Transaction
+    Plan --> Transaction
+```
+
+## Build Configuration
+
+From `Cargo.toml`:
+
+```toml
+[workspace]
+members = [
+    "curd-core",
+    "curd",
+    "curd-node",
+    "curd-python",
+    "curd-gpu-worker"
+]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+```
+
+<Tip>
+  Development builds use `opt-level = 1` for CURD code but `opt-level = 3` for dependencies (Tree-sitter, regex, etc.) for ~3-5x speedup.
+</Tip>
+
+## Distribution
+
+CURD is distributed via multiple channels:
+
+### Native OS Packages
+
+- **Homebrew** (macOS/Linux)
+- **Winget** (Windows)
+- **Scoop** (Windows)
+- **AUR** (Arch Linux)
+- **APT** (Debian/Ubuntu)
+- **DNF** (Fedora/RHEL)
+
+### Wrapper Launchers
+
+- **Python**: `uvx --from curd-python curd`
+- **Node.js**: `bunx --bun curd-node`
+
+### Containerized
+
+```bash
+docker run -it --rm -v $(pwd):/workspace aerospeedsta/curd:latest
+```
+
+## Summary
+
+<CardGroup cols={3}>
+  <Card title="curd-core" icon="gears">
+    Pure business logic
+    - Engines
+    - Domain models
+    - No transport
+  </Card>
+  
+  <Card title="curd" icon="traffic-light">
+    Control plane
+    - CLI, REPL, MCP
+    - Validation
+    - Routing
+  </Card>
+  
+  <Card title="Bindings" icon="link">
+    Thin wrappers
+    - Python launcher
+    - Node.js launcher
+    - Native binary
+  </Card>
+</CardGroup>
+
+All components follow the principle:
+
+> One control plane, multiple interfaces, no bypass around safety, profiles, sessions, or policy.
+
+## See Also
+
+- [Engines](/architecture/engines) - Engine implementations
+- [Transaction Model](/architecture/transaction-model) - Shadow workspace
+- [Control Plane Overview](/control-plane/overview) - Interface architecture

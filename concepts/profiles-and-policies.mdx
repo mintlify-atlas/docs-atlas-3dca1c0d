@@ -1,0 +1,621 @@
+---
+title: 'Profiles and Policies'
+description: 'Runtime ceilings, profile-based capability gating, and policy enforcement'
+---
+
+## Overview
+
+CURD's governance model uses **three layers** to control behavior:
+
+1. **Runtime ceiling** - Hard outer boundary (`full` vs `lite`)
+2. **Profiles** - Role-based capability atoms (in `settings.toml`)
+3. **Policies** - Fine-grained enforcement rules (file blocks, shell limits, etc.)
+
+<Note>
+  Think of it like security layers: the ceiling sets the maximum, profiles define roles, and policies enforce specific rules.
+</Note>
+
+## Runtime Ceilings
+
+CURD has two runtime ceilings controlled by the `CURD_MODE` environment variable:
+
+### Full Mode (Default)
+
+Exposes the complete implemented surface:
+
+<Accordion title="Available Tools">
+  - `workspace` (all actions)
+  - `search`
+  - `read`
+  - `edit`
+  - `graph`
+  - `shell`
+  - `build`
+  - `test`
+  - `lsp`
+  - `diagram`
+  - `plugin_*`
+  - `plan` operations
+  - All protocol tools
+</Accordion>
+
+### Lite Mode
+
+**Intentionally restrictive** for sandboxed or untrusted environments:
+
+<Accordion title="Allowed Tools">
+  **Read-only intelligence:**
+  - `search`
+  - `read`
+  - `graph`
+  
+  **Limited workspace:**
+  - `workspace(status)`
+  - `workspace(list)`
+  - `workspace(dependencies)`
+  
+  **Basic editing:**
+  - `edit` (with mandatory session)
+  
+  **Protocol basics:**
+  - `protocol(list_tools)`
+  - `protocol(get_config)`
+</Accordion>
+
+<Warning>
+  In **lite mode**, tools like `shell`, `build`, `plugin_*`, and mutating `workspace` actions are **completely blocked** regardless of profile.
+</Warning>
+
+### Setting the Ceiling
+
+<CodeGroup>
+```bash Environment Variable
+export CURD_MODE=lite
+curd search "auth"
+# Limited to lite capabilities
+```
+
+```toml settings.toml
+[runtime]
+ceiling = "lite"
+```
+
+```bash Override
+CURD_MODE=full curd shell "cargo build"
+# Temporarily use full ceiling
+```
+</CodeGroup>
+
+## Profiles
+
+Profiles define **role-based capability sets** in `settings.toml`.
+
+### Profile Structure
+
+```rust
+// From curd-core/src/config.rs:68-89
+pub struct AgentProfileConfig {
+    pub role: String,
+    pub capabilities: Vec<String>,
+    pub session_required_for_change: bool,
+    pub promotion: String,  // "forbidden", "approval_required", "allowed"
+    pub allowed_tasks: Vec<String>,
+    pub allowed_groups: Vec<String>,
+    pub denied_groups: Vec<String>,
+    pub require_approval_for: Vec<String>,
+    pub disclosure_default: String,
+    pub hook_permissions: Vec<String>,
+}
+```
+
+### Default Profiles
+
+<CodeGroup>
+```toml Default (Human)
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+    "exec.command",
+    "plan.execute",
+    "plugin.manage"
+]
+session_required_for_change = false
+promotion = "allowed"
+```
+
+```toml Assist Agent
+[profiles.assist]
+role = "assist_agent"
+capabilities = ["lookup", "read"]
+session_required_for_change = true
+promotion = "forbidden"
+```
+
+```toml Supervised Agent
+[profiles.supervised]
+role = "supervised_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "exec.task",
+    "plan.execute",
+    "review.run"
+]
+session_required_for_change = true
+promotion = "approval_required"
+```
+
+```toml Autonomous Agent
+[profiles.autonomous]
+role = "autonomous_agent"
+capabilities = [
+    "lookup",
+    "traverse",
+    "read",
+    "change.apply",
+    "session.begin",
+    "session.verify",
+    "session.commit",
+    "exec.task",
+    "exec.command",
+    "plan.execute",
+    "review.run"
+]
+session_required_for_change = true
+promotion = "approval_required"
+```
+</CodeGroup>
+
+### Capability Atoms
+
+CURD maps tool calls to capability atoms:
+
+| Tool | Capability Atom |
+|------|----------------|
+| `search` | `lookup` |
+| `graph` | `traverse` |
+| `read` | `read` |
+| `edit` | `change.apply` |
+| `workspace(begin)` | `session.begin` |
+| `workspace(commit)` | `session.commit` |
+| `workspace(diff)` | `session.verify` |
+| `build` (via adapter) | `exec.task` |
+| `shell` (raw) | `exec.command` |
+| `plan(execute)` | `plan.execute` |
+| `plugin_tool`, `plugin_language` | `plugin.manage` |
+| `plugin_trust` | `plugin.trust` |
+
+### Using Profiles
+
+<CodeGroup>
+```bash CLI Flag
+curd --profile supervised search "auth"
+```
+
+```bash Environment Variable
+export CURD_PROFILE=assist
+curd read src/lib.rs::alpha
+# Limited to lookup and read
+```
+
+```curd In Scripts
+use profile supervised
+
+search "authentication"
+read "src/auth.rs::validate"
+```
+</CodeGroup>
+
+## Policies
+
+Policies provide **fine-grained enforcement** beyond capability atoms.
+
+### Policy Configuration
+
+```rust
+// From curd-core/src/policy.rs:7-34
+pub struct PolicyConfig {
+    pub mode: String,  // "strict", "permissive", "audit"
+    pub block_files: Vec<String>,
+    pub allow_files: Vec<String>,
+    pub protected_symbols: Vec<String>,
+    pub require_plan_for_mutations: bool,
+    pub allowed_binaries: Vec<String>,
+    pub block_shell_metachars: bool,
+    pub capabilities: PolicyCapabilitiesConfig,
+    pub change: PolicyChangeConfig,
+    pub exec: PolicyExecConfig,
+    pub hooks: PolicyHooksConfig,
+}
+```
+
+### Policy Modes
+
+<Accordion title="Strict (Default-Deny)">
+  Everything is blocked unless explicitly allowed.
+  
+  ```toml
+  [policy]
+  mode = "strict"
+  allow_files = ["src/**/*.rs", "Cargo.toml"]
+  ```
+</Accordion>
+
+<Accordion title="Permissive (Default-Allow)">
+  Everything is allowed unless explicitly blocked.
+  
+  ```toml
+  [policy]
+  mode = "permissive"
+  block_files = [".env", "secrets/**", "credentials.json"]
+  ```
+</Accordion>
+
+<Accordion title="Audit (Log Only)">
+  All actions are allowed but logged for review.
+  
+  ```toml
+  [policy]
+  mode = "audit"
+  ```
+</Accordion>
+
+### File Policies
+
+<CodeGroup>
+```toml Block Sensitive Files
+[policy]
+mode = "permissive"
+block_files = [
+    ".env",
+    ".env.*",
+    "secrets/**",
+    "credentials.json",
+    "**/*.key",
+    "**/*.pem"
+]
+```
+
+```toml Allow Only Specific Paths
+[policy]
+mode = "strict"
+allow_files = [
+    "src/**/*.rs",
+    "tests/**/*.rs",
+    "Cargo.toml",
+    "README.md"
+]
+```
+</CodeGroup>
+
+### Shell Execution Policies
+
+```toml
+[policy]
+allowed_binaries = [
+    "cargo", "rustc",
+    "npm", "node", "bun",
+    "python", "pytest",
+    "make", "cmake"
+]
+block_shell_metachars = true  # Blocks ;, &, |, `, $( )
+
+[policy.exec]
+allow_raw_command = false  # Only allow build adapters
+allow_background = true    # Allow & for background processes
+```
+
+<Warning>
+  If `block_shell_metachars = true`, commands like `cargo build && cargo test` will be **rejected**.
+</Warning>
+
+### Change Impact Policies
+
+```toml
+[policy.change]
+max_nodes_touched = 25           # Max symbols modified per commit
+max_edges_touched = 100          # Max graph edges affected
+require_review_for_interface_hash_changes = true
+forbid_entrypoint_deletion = false
+```
+
+From `curd-core/src/policy.rs:43-52`:
+
+```rust
+pub struct PolicyChangeConfig {
+    pub max_nodes_touched: usize,
+    pub max_edges_touched: usize,
+    pub require_review_for_interface_hash_changes: bool,
+    pub forbid_entrypoint_deletion: bool,
+}
+```
+
+### Protected Symbols
+
+```toml
+[policy]
+protected_symbols = [
+    "src/auth.rs::authenticate",
+    "src/db.rs::execute_raw_sql",
+    "*::unsafe_*"  # Glob pattern
+]
+```
+
+Any edit targeting a protected symbol requires elevated permissions or explicit approval.
+
+## Effective Permissions Model
+
+<Steps>
+  <Step title="Ceiling Check">
+    Is the tool available in the current runtime ceiling (`full` vs `lite`)?
+    
+    If **lite** and tool is not in the lite allowlist → **DENY**
+  </Step>
+  
+  <Step title="Profile Check">
+    Does the active profile have the required capability atom?
+    
+    If profile lacks `change.apply` and tool is `edit` → **DENY**
+  </Step>
+  
+  <Step title="Policy Check">
+    Do policies allow the specific request?
+    
+    - File in `block_files`? → **DENY**
+    - Binary not in `allowed_binaries`? → **DENY**
+    - Change exceeds `max_nodes_touched`? → **DENY**
+  </Step>
+  
+  <Step title="Session Check">
+    Does the operation require a session?
+    
+    If profile has `session_required_for_change = true` and no active session → **DENY**
+  </Step>
+</Steps>
+
+```mermaid
+flowchart TD
+    A[Tool Request] --> B{Ceiling allows?}
+    B -->|No| Z[DENY]
+    B -->|Yes| C{Profile has capability?}
+    C -->|No| Z
+    C -->|Yes| D{Policy allows?}
+    D -->|No| Z
+    D -->|Yes| E{Session required?}
+    E -->|Yes, missing| Z
+    E -->|No or active| F[ALLOW]
+```
+
+## Session Requirements by Profile
+
+Profiles can mandate workspace sessions for all mutations:
+
+```toml
+[profiles.supervised]
+session_required_for_change = true
+```
+
+This means:
+- `edit` calls require an active session
+- Plan execution with mutations requires a session
+- `workspace(commit)` may require approval
+
+<Note>
+  Even if the **ceiling** is `full`, a profile can still enforce stricter session discipline.
+</Note>
+
+## Promotion and Approval
+
+Profiles can gate capability promotion:
+
+<Accordion title="forbidden">
+  The actor **cannot** gain additional capabilities.
+  
+  ```toml
+  [profiles.assist]
+  promotion = "forbidden"
+  ```
+</Accordion>
+
+<Accordion title="approval_required">
+  The actor can request promotion, but requires human approval.
+  
+  ```toml
+  [profiles.supervised]
+  promotion = "approval_required"
+  ```
+  
+  This is enforced via the collaboration subsystem (future).
+</Accordion>
+
+<Accordion title="allowed">
+  The actor can self-promote (typically for human operators).
+  
+  ```toml
+  [profiles.default]
+  promotion = "allowed"
+  ```
+</Accordion>
+
+## Example Configurations
+
+### Local Developer Setup
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.default]
+role = "human"
+capabilities = [
+    "lookup", "traverse", "read",
+    "change.apply",
+    "session.begin", "session.commit", "session.verify",
+    "exec.task", "exec.command",
+    "plan.execute",
+    "plugin.manage"
+]
+session_required_for_change = false
+promotion = "allowed"
+
+[policy]
+mode = "permissive"
+block_files = [".env", "secrets/**"]
+```
+
+### Supervised Agent Harness
+
+```toml
+[runtime]
+ceiling = "full"
+
+[profiles.agent_supervised]
+role = "supervised_agent"
+capabilities = [
+    "lookup", "traverse", "read",
+    "change.apply",
+    "session.begin", "session.verify",
+    "exec.task",
+    "plan.execute",
+    "review.run"
+]
+session_required_for_change = true
+promotion = "approval_required"
+
+[policy]
+mode = "strict"
+allow_files = ["src/**", "tests/**", "Cargo.toml"]
+protected_symbols = ["*::unsafe_*", "src/auth.rs::*"]
+require_plan_for_mutations = true
+
+[policy.change]
+max_nodes_touched = 10
+max_edges_touched = 50
+require_review_for_interface_hash_changes = true
+
+[policy.exec]
+allow_raw_command = false
+allow_background = false
+```
+
+### Sandboxed Lite Environment
+
+```toml
+[runtime]
+ceiling = "lite"
+
+[profiles.readonly]
+role = "readonly_agent"
+capabilities = ["lookup", "read", "traverse"]
+session_required_for_change = true
+promotion = "forbidden"
+
+[policy]
+mode = "audit"
+```
+
+## Tools Metadata
+
+The `tools/list` command exposes metadata about each tool:
+
+```bash
+curd tools list
+```
+
+```json
+{
+  "tools": [
+    {
+      "name": "search",
+      "capability": "lookup",
+      "lite_available": true,
+      "session_required": false
+    },
+    {
+      "name": "edit",
+      "capability": "change.apply",
+      "lite_available": true,
+      "session_required": true
+    },
+    {
+      "name": "shell",
+      "capability": "exec.command",
+      "lite_available": false,
+      "session_required": false
+    }
+  ]
+}
+```
+
+<Note>
+  Agent clients should use `tools/list` to adapt to the current environment instead of hardcoding assumptions.
+</Note>
+
+## Why This Scales
+
+The three-layer model supports both ends of the spectrum:
+
+<CardGroup cols={2}>
+  <Card title="Indie/Local" icon="user">
+    - `full` ceiling
+    - Permissive `default` profile
+    - Lighter policies
+    - Safer automation than raw scripts
+  </Card>
+  <Card title="Enterprise/Teams" icon="building">
+    - `full` or `lite` ceiling per environment
+    - Strict `supervised` or `autonomous` profiles
+    - Fine-grained policies
+    - Auditable execution with plan artifacts
+  </Card>
+</CardGroup>
+
+<Note>
+  The **same CURD binary** can serve a solo developer and an enterprise agent harness—only the configuration differs.
+</Note>
+
+## Best Practices
+
+<Steps>
+  <Step title="Start Permissive, Tighten Gradually">
+    Begin with `mode = "permissive"` and add `block_files` as needed.
+  </Step>
+  
+  <Step title="Use Profiles for Roles">
+    Don't modify the ceiling—use profiles to differentiate human vs agent capabilities.
+  </Step>
+  
+  <Step title="Mandate Sessions for Agents">
+    Set `session_required_for_change = true` for all agent profiles.
+  </Step>
+  
+  <Step title="Protect Critical Symbols">
+    Use `protected_symbols` for auth, crypto, and unsafe code.
+  </Step>
+  
+  <Step title="Monitor Audit Logs">
+    In `audit` mode, review logs regularly to tune policies.
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Scripts and Plans" icon="file-code" href="/concepts/scripts-and-plans">
+    See how profiles integrate with `.curd` script execution
+  </Card>
+  <Card title="Settings Reference" icon="gear" href="/cli/settings">
+    Full settings.toml documentation
+  </Card>
+</CardGroup>
