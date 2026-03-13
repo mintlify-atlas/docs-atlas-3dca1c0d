@@ -1,0 +1,155 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "CURD",
+  "projectDescription": "A code-intelligence control plane that makes version control workable again through semantic understanding, safe mutation, and governed workflows",
+  "theme": "aspen",
+  "primaryColor": "#21c0a7",
+  "lightColor": "#092024",
+  "darkColor": "#c5d2d1",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/overview",
+              "concepts/code-intelligence",
+              "concepts/workspace-sessions",
+              "concepts/scripts-and-plans",
+              "concepts/profiles-and-policies"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/first-workflow",
+              "guides/safe-mutation",
+              "guides/authoring-scripts",
+              "guides/compiled-plans",
+              "guides/agent-integration"
+            ]
+          },
+          {
+            "group": "Plugins & Extensions",
+            "pages": [
+              "plugins/overview",
+              "plugins/language-packages",
+              "plugins/native-tools"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI Reference",
+        "groups": [
+          {
+            "group": "Commands",
+            "pages": [
+              "cli/init",
+              "cli/doctor",
+              "cli/search",
+              "cli/read",
+              "cli/graph",
+              "cli/edit",
+              "cli/workspace",
+              "cli/run",
+              "cli/plan",
+              "cli/test"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "cli/settings",
+              "cli/profiles",
+              "cli/runtime-modes"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Control Plane",
+        "groups": [
+          {
+            "group": "Interfaces",
+            "pages": [
+              "control-plane/overview",
+              "control-plane/cli",
+              "control-plane/repl",
+              "control-plane/mcp-server"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/components",
+              "architecture/engines",
+              "architecture/transaction-model"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Examples",
+        "groups": [
+          {
+            "group": "Workflows",
+            "pages": [
+              "examples/session-review-loop",
+              "examples/supervised-refactor",
+              "examples/parallel-variants"
+            ]
+          },
+          {
+            "group": "Extension Development",
+            "pages": [
+              "examples/tree-sitter-grammar",
+              "examples/language-extension",
+              "examples/native-tool-extension"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Semantic code intelligence via Tree-sitter and BM25/FTS search",
+    "Shadow workspace sessions for safe, reversible mutations",
+    ".curd script language for authoring repeatable workflows",
+    "Compiled plan artifacts with governance and explainability",
+    "Profile-based capability gating and runtime ceilings",
+    "Graph-aware dependency analysis and impact verification",
+    "Plugin system for language ecosystems and native tools",
+    "MCP server for agent integration"
+  ],
+  "publicApiSurface": [
+    "curd init",
+    "curd doctor",
+    "curd search",
+    "curd read",
+    "curd graph",
+    "curd edit",
+    "curd workspace begin/commit/rollback/diff",
+    "curd run check/compile",
+    "curd plan edit",
+    "curd test",
+    "curd plugin install/list/remove",
+    "SearchEngine",
+    "ReadEngine",
+    "EditEngine",
+    "GraphEngine",
+    "WorkspaceEngine",
+    "PlanRuntime",
+    "MCP server tools"
+  ]
+}
